@@ -3,6 +3,11 @@
 このプロジェクトの主な変更を記録します。
 All notable changes to this project are recorded here.
 
+## [ishiki-v0.1.1] - 2026-11-30（このフォーク / this fork）
+
+- サポート・セキュリティ・参加の案内と、Issue を書く画面の連絡先を、このフォーク向けにした（本家の作者の連絡先は、「本家の作者」として残す）。
+  Support, security and contributing guides and the issue chooser now point to this fork; the original author's contacts stay, labelled as the original's.
+
 ## [ishiki-v0.1.0] - 2026-11-30（このフォーク / this fork）
 
 [rotejin/Keshin2D](https://github.com/rotejin/Keshin2D) の 0.1.0 に、このフォークで足した物です。どれも、モデルの設定に書いたときか、パネルで選んだときだけ効きます（同梱の 2 体の見え方は、変わりません）。
@@ -65,3 +70,4 @@ Additions in this fork on top of rotejin/Keshin2D 0.1.0. Each one takes effect o
 
 [0.1.0]: https://github.com/rotejin/Keshin2D/releases/tag/v0.1.0
 [ishiki-v0.1.0]: https://github.com/ishiki-emo/Keshin2D/releases/tag/ishiki-v0.1.0
+[ishiki-v0.1.1]: https://github.com/ishiki-emo/Keshin2D/releases/tag/ishiki-v0.1.1
