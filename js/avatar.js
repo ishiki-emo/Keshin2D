@@ -2224,6 +2224,8 @@ const POST = (() => {
 // マス目は画面に固定なので、パーツを曲げても、ドットは正方形のまま（パーツの絵を先にドット化すると、曲げたときにドットも歪む）。
 //   colors: 色の候補の数（最初に描いたコマの色から選ぶ）。palette: 色の候補を直接 ["#rrggbb", …] で（pixel-art-lab で決めた色を使うとき）
 //   dither: 4×4 の規則的な網点の強さ（0 で網点なし）。URL では pixColors・pixDither・pixPal（16 進を , 区切り）
+//   palettes: このキャラ用に作った色 { "色の数": ["#rrggbb", …] }（partsgen/tools/palette.py が、pixel-art-lab の手順で作る）。
+//     色の数が、ここにある数のときだけ、画面から選ぶ代わりに使う（パネルの「このキャラ用に作った色を使う」で切れる。URL では pixCharPal=0）
 //   操作パネルの「見た目（ドット絵）」でも切り替えられる（モデルごとにブラウザへ保存。URL の指定 > 保存した値 > model.json の順）
 // テレビ風の加工（同じ仕組みで、ドット絵と別に使える）: scan = 走査線の濃さ（0 で無し）、inter = インターレース（1 行おきに、前のコマを残す。
 //   動いたときだけ、横縞のギザギザが出る。止まっているときは、ちらつかない）、bleed = にじみ（色が横に流れる・明るい所が光る）、vig = 画面の端の暗さ。
@@ -2240,8 +2242,13 @@ const POST = (() => {
 //   lightColor = 光の色、lightMove = 'fixed'（そのまま）・'spin'（ゆっくり回る）・'mouse'（マウスの方向から）。
 //   URL では liLit・liRim・liAng・liColor（16 進）・liMove、model.json では "light": { "lit", "rim", "angle", "color", "move" }
 const PIX_KEY = MODEL_NAME + '.pixel.v1';
-const PIX_SAVE = ['on', 'rows', 'colors', 'dither', 'vivid', 'keep', 'fps', 'pal', 'scan', 'inter', 'bleed', 'vig', 'mask', 'maskType', 'maskN', 'lit', 'rim', 'lightAng', 'lightColor', 'lightMove', 'manpu', 'manpuSize'];
+const PIX_SAVE = ['on', 'rows', 'colors', 'dither', 'vivid', 'keep', 'fps', 'pal', 'scan', 'inter', 'bleed', 'vig', 'mask', 'maskType', 'maskN', 'lit', 'rim', 'lightAng', 'lightColor', 'lightMove', 'manpu', 'manpuSize', 'charPal'];
 const PIX_FIXED = { green4: ['#0f380f', '#306230', '#8bac0f', '#9bbc0f'] };   // 決まった色の組
+const PIX_OWN = (() => {   // このキャラ用に作った色（model.json の pixel.palettes。色の数 → 色の一覧）
+  const o = model.pixel && model.pixel.palettes, r = {};
+  if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) if (Array.isArray(v) && v.length >= 2 && +k >= 2) r[Math.round(+k)] = v;
+  return r;
+})();
 const PIXS = (() => {   // ドット絵・テレビ風の表示の状態
   const mp = model.pixel && typeof model.pixel === 'object' ? model.pixel : {};
   const mt = model.tv && typeof model.tv === 'object' ? model.tv : {};
@@ -2253,7 +2260,7 @@ const PIXS = (() => {   // ドット絵・テレビ風の表示の状態
     vivid: num(mp.vivid, 0), keep: num(mp.keep, 0), fps: num(mp.fps, 0), pal: typeof mp.palName === 'string' ? mp.palName : '',
     scan: num(mt.scan, 0), inter: !!mt.inter, bleed: num(mt.bleed, 0), vig: num(mt.vig, 0), mask: num(mt.mask, 0), maskType: mt.maskType === 'slot' ? 'slot' : 'grille', maskN: num(mt.maskN, 0),
     lit: num(ml.lit, 0), rim: num(ml.rim, 0), lightAng: num(ml.angle, 45), lightColor: typeof ml.color === 'string' ? ml.color : '#ffe2b8', lightMove: typeof ml.move === 'string' ? ml.move : 'fixed',
-    manpu: !!mm.on, manpuSize: num(mm.size, 1),
+    manpu: !!mm.on, manpuSize: num(mm.size, 1), charPal: true,
   };
   s.def = Object.assign({}, s);
   try { const v = JSON.parse(localStorage.getItem(PIX_KEY) || 'null'); if (v) for (const k of PIX_SAVE) if (typeof v[k] === typeof s[k]) s[k] = v[k]; } catch (e) { /* 保存が使えない環境では初期値 */ }
@@ -2266,6 +2273,7 @@ const PIXS = (() => {   // ドット絵・テレビ風の表示の状態
   if (q.has('manpu')) s.manpu = q.get('manpu') === '1';
   if (q.has('manpuSize')) s.manpuSize = +q.get('manpuSize');
   if (q.has('pixPalName')) s.pal = q.get('pixPalName');
+  if (q.has('pixCharPal')) s.charPal = q.get('pixCharPal') !== '0';
   const cl = (v, lo, hi, d) => Math.max(lo, Math.min(hi, isFinite(v) ? v : d));
   s.rows = Math.round(cl(s.rows, 40, 480, 160)); s.colors = Math.round(cl(s.colors, 2, 64, 32)); s.fps = Math.round(cl(s.fps, 0, 60, 0));
   s.maskN = Math.round(cl(s.maskN, 0, 2000, 0));
@@ -2564,7 +2572,8 @@ const PIX = (() => {
     .map((h) => { const rgb = [0, 2, 4].map((k) => parseInt(h.slice(k, k + 2), 16) / 255); return { rgb, lab: toLab(...rgb) }; });
   // 決まった色（URL・model.json の palette、なければパネルで選んだ色の組）があれば、それを使う。なければ、次のコマの色から選ぶ
   function repick() {
-    const fixed = PIXS.palIn ? hexList(PIXS.palIn) : PIX_FIXED[PIXS.pal] ? hexList(PIX_FIXED[PIXS.pal]) : null;
+    const own = !PIXS.palIn && !PIX_FIXED[PIXS.pal] && PIXS.charPal ? PIX_OWN[PIXS.colors] : null;   // このキャラ用に作った色（今の色の数のぶんがあるとき）
+    const fixed = PIXS.palIn ? hexList(PIXS.palIn) : PIX_FIXED[PIXS.pal] ? hexList(PIX_FIXED[PIXS.pal]) : own ? hexList(own) : null;
     if (fixed && fixed.length >= 2) {
       if (PIX_FIXED[PIXS.pal] && !PIXS.palIn) {   // 決まった色の組は、明るさの順に並べて、絵の明るさの順に当てる（緑の 4 色を、肌の色の近さで選ぶと、全部が同じ色になる）
         fixed.sort((a, b) => a.lab[0] - b.lab[0]);
@@ -4119,6 +4128,17 @@ if (model.mouthVector && model.mouthVector.style === 2) {
     const note = document.createElement('div'); note.className = 'hint';
     note.textContent = '画面全体を粗いマス目にして、決まった色だけで描きます。マス目は画面に固定なので、顔を振っても、ドットは正方形のままです。使う色は、オンにしたときの画面から選びます。';
     root.appendChild(note);
+    const ownN = Object.keys(PIX_OWN);
+    let ocb = null;
+    if (ownN.length) {   // このキャラ用に作った色（model.json の pixel.palettes があるときだけ出す）
+      const orow = document.createElement('div'); orow.className = 'row';
+      const ol = document.createElement('label'); ol.className = 'chk';
+      ocb = document.createElement('input'); ocb.type = 'checkbox'; ocb.id = 'pixcharpal'; ocb.checked = PIXS.charPal;
+      ol.appendChild(ocb); ol.appendChild(document.createTextNode(' このキャラ用に作った色を使う（' + ownN.join('・') + ' 色のとき）'));
+      ol.title = '色の数が、この数のときは、画面から選ぶ代わりに、キャラの絵から前もって作った色を使います（色が少なくても、肌や瞳の色が残りやすい）';
+      ocb.addEventListener('change', () => { PIXS.charPal = ocb.checked; savePix(); PIX.repick(); });
+      orow.appendChild(ol); root.appendChild(orow);
+    }
     const sync = () => { cb.checked = PIXS.on; box.style.opacity = PIXS.on ? '' : '0.5'; rp.disabled = !PIXS.on; };
     const setOn = (on) => { if (on && !PIXS.on) PIX.repick(); PIXS.on = on; savePix(); sync(); };
     cb.addEventListener('change', () => setOn(cb.checked));
@@ -4401,6 +4421,7 @@ $('#obsurl').addEventListener('click', () => {
   for (const [qk, k] of [['liLit', 'lit'], ['liRim', 'rim'], ['liAng', 'lightAng'], ['liMove', 'lightMove']]) if (PIXS[k] !== PIXS.def[k]) p.set(qk, PIXS[k]);
   if (PIXS.lightColor !== PIXS.def.lightColor) p.set('liColor', PIXS.lightColor.slice(1));
   if (PIXS.pal !== PIXS.def.pal) p.set('pixPalName', PIXS.pal);
+  if (PIXS.charPal !== PIXS.def.charPal) p.set('pixCharPal', PIXS.charPal ? '1' : '0');
   if (PIXS.inter !== PIXS.def.inter) p.set('tvInter', PIXS.inter ? '1' : '0');
   if (PIXS.manpu !== PIXS.def.manpu) p.set('manpu', PIXS.manpu ? '1' : '0');
   if (PIXS.manpuSize !== PIXS.def.manpuSize) p.set('manpuSize', PIXS.manpuSize);
