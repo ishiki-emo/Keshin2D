@@ -2,6 +2,18 @@
 
 <p align="center"><a href="README.md">日本語</a> | <strong>English</strong></p>
 
+> [!NOTE]
+> **This repository is a fork of [rotejin/Keshin2D](https://github.com/rotejin/Keshin2D) by rotejin.** The engine, the tools and the bundled models of Keshin2D are rotejin's work. Many thanks for publishing it under the MIT License.
+>
+> What this fork adds (each one takes effect only when a model's settings ask for it or when you choose it in the panel; otherwise it behaves like the original):
+>
+> - Outfit changes (hat hair cut, a changing effect) and a black-and-white manga filter
+> - Pixel-art and CRT-style display (scanlines, bleed, RGB mask and more) and a simple light
+> - Glasses (a rigid accessory fitted to two points, lens glare) and manga symbols that follow expressions
+> - Additions to the character-building tools (outfits, splitting accessories and more)
+>
+> **Please send bugs and questions about the additions to this fork ([ishiki-emo/Keshin2D](https://github.com/ishiki-emo/Keshin2D)), not to the original.** The badges, the demo page and the author's contacts below belong to the original. For the latest original version and to support the author, visit [the original repository](https://github.com/rotejin/Keshin2D).
+
 <p align="center"><strong>A 2D avatar that runs in your browser, with tools to build your own model from one character picture.</strong></p>
 
 <p align="center">
@@ -256,6 +268,8 @@ Tuning values are stored in the browser and keep working. Nothing is installed, 
 Open an [issue](https://github.com/rotejin/Keshin2D/issues/new/choose) and pick a template. [SUPPORT.md](.github/SUPPORT.md) lists what to include. Do not report vulnerabilities in public issues; follow [SECURITY.md](.github/SECURITY.md).
 
 For anything else, contact the author on X: [@rotejin](https://x.com/rotejin).
+
+**For questions and bugs about the features added in this fork, please use [ishiki-emo/Keshin2D](https://github.com/ishiki-emo/Keshin2D), not the original** (the issues and X account above belong to the original).
 
 ## Privacy
 
