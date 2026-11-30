@@ -109,6 +109,7 @@ The panel on the left has three levels. For everyday use you only need the top o
 | 向きの上限 (turn limits) | The nine direction buttons hold the head at the limit in that direction, so you can adjust the left/right, up, down and tilt limits while looking at it |
 | マイクの口パク (mic lip sync) | Mouth size, noise gate and voice pitch. If the mouth shapes do not match your voice, use 声を覚えさせる (teach your voice), which walks you through the five vowels |
 | 母音の口の大きさ (vowel shapes) | Pressing a vowel holds that mouth shape, so you can set its opening, width and height |
+| 見た目 (look: pixel art, TV, light) | Effects over the picture, all off at first. **Pixel art** (cell size, number of colours, dither, vividness, keeping unchanged cells; presets for 4 colours, green 4 colours and "dot toon"; the P key toggles it), **frame skipping** (redraws per second), **TV** (scanlines, interlace, bleed, vignette, the RGB mask of a CRT and its pitch; a "CRT backlight" preset) and **light** (a simple light that guesses depth from the shape of the picture: face light, rim light, direction, colour and motion; presets). Writing `pixel`, `tv` and `light` in a model's `model.json` makes them that model's defaults |
 
 **キャラを作る人向け (for model authors)** holds the detailed values used to set a model's defaults. You do not need to open it for everyday use.
 
@@ -142,6 +143,9 @@ Add them after `index.html?`, joined with `&`.
 | `bg` | `bg=transparent` | Background (`room`, `dark`, `white`, `green`, `transparent`) |
 | `outfit`, `hat` | `outfit=xmas&hat=0`, `outfit=manga` | The outfit (models with outfits only; the name is an `id` in that model's `outfits`), and whether to take off the hat |
 | `mode` | `mode=demo` | Drive mode (`mouse`, `camera`, `demo` = the scripted act) |
+| `pixel`, `pixColors`, `pixDither`, `pixVivid`, `pixKeep`, `pixFps`, `pixPalName`, `pixPal` | `pixel=120&pixColors=4` | Pixel art (`pixel` = rows of cells, 0 for off) and its settings |
+| `tvScan`, `tvInter`, `tvBleed`, `tvVig`, `tvMask`, `tvMaskType`, `tvMaskN` | `tvScan=0.35&tvMask=0.4` | TV look (scanlines, interlace, bleed, vignette, RGB mask, mask layout, mask pitch) |
+| `liLit`, `liRim`, `liAng`, `liColor`, `liMove` | `liRim=0.8&liAng=70` | Light (face light, rim light, direction, colour, motion) |
 | `exp` | `exp=笑顔` | An expression, by its Japanese name; the model is held in it |
 | `yaw`, `pitch`, `roll` | `yaw=20` | Head turn, nod and tilt in degrees; the model is held there |
 | `cx`, `cy`, `zoom` | `zoom=2&cy=800` | View centre and size (the saved placement is then ignored) |
