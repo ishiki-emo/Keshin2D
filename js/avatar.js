@@ -1484,6 +1484,21 @@ function eyeFollowPart(sel) {
 // 漫符（model.json のレイヤーの emote。書かなければ無し = 前と同じ）: 決まった表情のときだけ出し、動きを付ける。頭と一緒に動く（frame。既定は顔の面）。
 //   { expr: [表情の名前…], anim: ['pop' ぽんと出る | 'pulse' どくんと脈打つ | 'drip' 下へすべって消える | 'float' 浮かんで消える | 'twinkle' またたく |
 //     'sway' 左右に傾いて揺れる | 'bob' 上下にはずむ …], period: 1 回の秒数, amp: 動く量（モデルの画素）, rot: 揺れの角度（°）, pivot: [x, y]（絵の箱の中の割合）, frame: {…} }
+// 漫符の動き（レイヤーの emote と、どのモデルにも掛けられる漫符のセット MANPU で使う）。t = 出てからの秒、P = 1 回の秒数、amp = 動く量、rot・ang = 角度（ラジアン）
+function emoteAnim(an, t, P, amp, rot, ang) {
+  const ph = (t % P) / P;
+  let s = 1, r = ang, dx = 0, dy = 0, a = 1;
+  for (const k of an) {
+    if (k === 'pop') s *= t < 0.6 ? clamp(1 - Math.exp(-t * 9) * Math.cos(t * 16), 0, 1.4) : 1;
+    else if (k === 'pulse') s *= 1 + 0.16 * (ph < 0.14 ? Math.sin(ph / 0.14 * Math.PI) : 0) + 0.09 * (ph > 0.22 && ph < 0.34 ? Math.sin((ph - 0.22) / 0.12 * Math.PI) : 0);
+    else if (k === 'drip') { dy += amp * ph * ph; a *= ph < 0.12 ? ph / 0.12 : ph > 0.75 ? (1 - ph) / 0.25 : 1; }
+    else if (k === 'float') { dy -= amp * ph; dx += amp * 0.18 * Math.sin(TAU * ph * 1.5); a *= Math.sin(Math.PI * ph); s *= 0.8 + 0.3 * ph; }
+    else if (k === 'twinkle') { const v = 0.5 + 0.5 * Math.sin(TAU * ph); s *= 0.82 + 0.28 * v; a *= 0.55 + 0.45 * v; }
+    else if (k === 'sway') r += rot * Math.sin(TAU * t / P);
+    else if (k === 'bob') dy -= amp * 0.3 * Math.abs(Math.sin(Math.PI * t / P));
+  }
+  return { s, r, dx, dy, a };
+}
 function emotePart(L) {
   const sp = L.emote, pv = sp.pivot || [0.5, 0.5], px = L.x + pv[0] * L.w, py = L.y + pv[1] * L.h;
   const fr = makeFrame(sp.frame || { surf: 'skin' }, px, py), an = sp.anim || ['pop'], P = sp.period || 1.2, amp = sp.amp ?? 30, rot = (sp.rot ?? 8) * DEG, ang = (sp.angle ?? 0) * DEG;
@@ -1491,18 +1506,7 @@ function emotePart(L) {
   const calc = () => {
     if (st.stamp === frameT) return;
     st.stamp = frameT;
-    const t = Math.max(0, (frameT - st.t0) / 1000), ph = (t % P) / P;
-    let s = 1, r = ang, dx = 0, dy = 0, a = 1;
-    for (const k of an) {
-      if (k === 'pop') s *= t < 0.6 ? clamp(1 - Math.exp(-t * 9) * Math.cos(t * 16), 0, 1.4) : 1;
-      else if (k === 'pulse') s *= 1 + 0.16 * (ph < 0.14 ? Math.sin(ph / 0.14 * Math.PI) : 0) + 0.09 * (ph > 0.22 && ph < 0.34 ? Math.sin((ph - 0.22) / 0.12 * Math.PI) : 0);
-      else if (k === 'drip') { dy += amp * ph * ph; a *= ph < 0.12 ? ph / 0.12 : ph > 0.75 ? (1 - ph) / 0.25 : 1; }
-      else if (k === 'float') { dy -= amp * ph; dx += amp * 0.18 * Math.sin(TAU * ph * 1.5); a *= Math.sin(Math.PI * ph); s *= 0.8 + 0.3 * ph; }
-      else if (k === 'twinkle') { const v = 0.5 + 0.5 * Math.sin(TAU * ph); s *= 0.82 + 0.28 * v; a *= 0.55 + 0.45 * v; }
-      else if (k === 'sway') r += rot * Math.sin(TAU * t / P);
-      else if (k === 'bob') dy -= amp * 0.3 * Math.abs(Math.sin(Math.PI * t / P));
-    }
-    Object.assign(st, { s, r, dx, dy, a });
+    Object.assign(st, emoteAnim(an, Math.max(0, (frameT - st.t0) / 1000), P, amp, rot, ang));
   };
   return {
     cell: 30, emote: st,
@@ -2224,6 +2228,7 @@ const POST = (() => {
 // テレビ風の加工（同じ仕組みで、ドット絵と別に使える）: scan = 走査線の濃さ（0 で無し）、inter = インターレース（1 行おきに、前のコマを残す。
 //   動いたときだけ、横縞のギザギザが出る。止まっているときは、ちらつかない）、bleed = にじみ（色が横に流れる・明るい所が光る）、vig = 画面の端の暗さ。
 //   mask = ブラウン管の RGB の粒の濃さ、maskType = 'grille'（縦じま）か 'slot'（点。1 段おきに半分ずらす）。
+//   漫符のセット（MANPU）: manpu = 出すか、manpuSize = 大きさの倍率。URL では manpu=1・manpuSize、model.json では "manpu": { "on", "size" }
 //   maskN = 画面の横幅に並ぶ RGB の組の数（粒の細かさ。0 = 自動 = 画面の 1 画素に 1 色。ドット絵のときは 1 マスに 1 組）。
 //   URL では tvScan・tvInter・tvBleed・tvVig・tvMask・tvMaskType・tvMaskN、model.json では "tv": { "scan", "inter", "bleed", "vig", "mask", "maskType", "maskN" }
 // ドットトゥーン向け: fps = 画面を書き換える回数（1 秒あたり。0 で毎コマ。動き・揺れの計算は毎コマ続ける）、vivid = 選んだ色を鮮やかにする量、
@@ -2235,18 +2240,20 @@ const POST = (() => {
 //   lightColor = 光の色、lightMove = 'fixed'（そのまま）・'spin'（ゆっくり回る）・'mouse'（マウスの方向から）。
 //   URL では liLit・liRim・liAng・liColor（16 進）・liMove、model.json では "light": { "lit", "rim", "angle", "color", "move" }
 const PIX_KEY = MODEL_NAME + '.pixel.v1';
-const PIX_SAVE = ['on', 'rows', 'colors', 'dither', 'vivid', 'keep', 'fps', 'pal', 'scan', 'inter', 'bleed', 'vig', 'mask', 'maskType', 'maskN', 'lit', 'rim', 'lightAng', 'lightColor', 'lightMove'];
+const PIX_SAVE = ['on', 'rows', 'colors', 'dither', 'vivid', 'keep', 'fps', 'pal', 'scan', 'inter', 'bleed', 'vig', 'mask', 'maskType', 'maskN', 'lit', 'rim', 'lightAng', 'lightColor', 'lightMove', 'manpu', 'manpuSize'];
 const PIX_FIXED = { green4: ['#0f380f', '#306230', '#8bac0f', '#9bbc0f'] };   // 決まった色の組
 const PIXS = (() => {   // ドット絵・テレビ風の表示の状態
   const mp = model.pixel && typeof model.pixel === 'object' ? model.pixel : {};
   const mt = model.tv && typeof model.tv === 'object' ? model.tv : {};
   const ml = model.light && typeof model.light === 'object' ? model.light : {};
+  const mm = model.manpu && typeof model.manpu === 'object' ? model.manpu : {};
   const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
   const s = {
     on: num(mp.rows, 0) >= 8, rows: num(mp.rows, 160), colors: num(mp.colors, 32), dither: num(mp.dither, 0.3),
     vivid: num(mp.vivid, 0), keep: num(mp.keep, 0), fps: num(mp.fps, 0), pal: typeof mp.palName === 'string' ? mp.palName : '',
     scan: num(mt.scan, 0), inter: !!mt.inter, bleed: num(mt.bleed, 0), vig: num(mt.vig, 0), mask: num(mt.mask, 0), maskType: mt.maskType === 'slot' ? 'slot' : 'grille', maskN: num(mt.maskN, 0),
     lit: num(ml.lit, 0), rim: num(ml.rim, 0), lightAng: num(ml.angle, 45), lightColor: typeof ml.color === 'string' ? ml.color : '#ffe2b8', lightMove: typeof ml.move === 'string' ? ml.move : 'fixed',
+    manpu: !!mm.on, manpuSize: num(mm.size, 1),
   };
   s.def = Object.assign({}, s);
   try { const v = JSON.parse(localStorage.getItem(PIX_KEY) || 'null'); if (v) for (const k of PIX_SAVE) if (typeof v[k] === typeof s[k]) s[k] = v[k]; } catch (e) { /* 保存が使えない環境では初期値 */ }
@@ -2256,10 +2263,13 @@ const PIXS = (() => {   // ドット絵・テレビ風の表示の状態
   if (q.has('liMove')) s.lightMove = q.get('liMove');
   if (q.has('tvMaskType')) s.maskType = q.get('tvMaskType') === 'slot' ? 'slot' : 'grille';
   if (q.has('tvInter')) s.inter = q.get('tvInter') === '1';
+  if (q.has('manpu')) s.manpu = q.get('manpu') === '1';
+  if (q.has('manpuSize')) s.manpuSize = +q.get('manpuSize');
   if (q.has('pixPalName')) s.pal = q.get('pixPalName');
   const cl = (v, lo, hi, d) => Math.max(lo, Math.min(hi, isFinite(v) ? v : d));
   s.rows = Math.round(cl(s.rows, 40, 480, 160)); s.colors = Math.round(cl(s.colors, 2, 64, 32)); s.fps = Math.round(cl(s.fps, 0, 60, 0));
   s.maskN = Math.round(cl(s.maskN, 0, 2000, 0));
+  s.manpuSize = cl(s.manpuSize, 0.5, 2, 1);
   s.lightAng = ((Math.round(cl(s.lightAng, -720, 720, 45)) % 360) + 360) % 360;
   if (!/^#[0-9a-f]{6}$/i.test(s.lightColor)) s.lightColor = '#ffe2b8';
   if (!['fixed', 'spin', 'mouse'].includes(s.lightMove)) s.lightMove = 'fixed';
@@ -3033,6 +3043,7 @@ function render(time, dt) {
     if (d.tint) gl.uniform3f(U.uTint, 1, 1, 1);
   }
   if (cuts.length) gl.disable(gl.STENCIL_TEST);
+  MANPU.draw();   // 漫符のセット（見た目 の「漫符」。オンのときだけ）
   if (drawTarget && drawTarget !== (pixActive() && PIX.fbo)) mangaPass(fo);
   if (outfitTr || sparks.length) { if (pixActive()) gl.bindFramebuffer(gl.FRAMEBUFFER, PIX.fbo); sparkStep(dt); }   // ドット絵の表示のときは、キラキラもドットにする
   if (pixActive()) { drawTarget = null; PIX.pass(); }
@@ -3124,6 +3135,133 @@ function sparkStep(dt) {
   drawRaw(m, SPARK_TEX, 1);
   setBlend(false);
 }
+
+// ---- 漫符のセット（どのモデルにも掛けられる。好みに合わせる → 見た目 の「漫符」。初めは出さない）---------------
+// 漫符の絵は、ここで描く（画像のファイルを使わない）。置き場所は、顔の輪郭（輪郭ベース）の箱から決め、顔の面（frame の skin）に付けて、頭と一緒に動かす。
+// 出す表情と動き（emoteAnim）は、レイヤーの emote と同じ。モデルが自分の漫符（レイヤーの emote）を持っているときは、使わない（重ならないように）。
+// どのレイヤーより上（髪・帽子の上）に描く。漫画の加工・ドット絵の表示のときは、その加工も掛かる
+const MANPU_OWN = LAYERS.some((L) => L.emote);
+const MANPU = (() => {
+  // 絵を描く（W×H のキャンバス）。ふちは白で太く縁取り、その上に色の線と面を描く
+  const cv = (w, h, fn) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.lineCap = 'round'; x.lineJoin = 'round'; fn(x); return c; };
+  const both = (x, path, fill, line, lw) => {   // 白いふち → 面 → 色の線
+    path(); x.strokeStyle = '#fff'; x.lineWidth = lw + 26; x.stroke();
+    if (fill) { path(); x.fillStyle = fill; x.fill(); }
+    path(); x.strokeStyle = line; x.lineWidth = lw; x.stroke();
+  };
+  const heart = (x, cx, cy, s) => { x.beginPath(); x.moveTo(cx, cy + 0.82 * s); x.bezierCurveTo(cx - 0.76 * s, cy + 0.36 * s, cx - 0.92 * s, cy - 0.3 * s, cx - 0.52 * s, cy - 0.58 * s); x.bezierCurveTo(cx - 0.26 * s, cy - 0.76 * s, cx - 0.04 * s, cy - 0.6 * s, cx, cy - 0.4 * s); x.bezierCurveTo(cx + 0.04 * s, cy - 0.6 * s, cx + 0.26 * s, cy - 0.76 * s, cx + 0.52 * s, cy - 0.58 * s); x.bezierCurveTo(cx + 0.92 * s, cy - 0.3 * s, cx + 0.76 * s, cy + 0.36 * s, cx, cy + 0.82 * s); x.closePath(); };
+  const star = (x, cx, cy, r, ri) => { x.beginPath(); for (let i = 0; i < 8; i++) { const a = (i * Math.PI) / 4 - Math.PI / 2, rr = i % 2 ? ri : r; x[i ? 'lineTo' : 'moveTo'](cx + Math.cos(a) * rr, cy + Math.sin(a) * rr); } x.closePath(); };
+  const ART = {
+    anger: () => cv(512, 512, (x) => {   // 怒りマーク: 4 つの曲がった線が、中心へ向けてへこむ
+      x.translate(256, 256);
+      const path = () => { x.beginPath(); for (let q = 0; q < 4; q++) { const c = Math.cos(q * Math.PI / 2), s = Math.sin(q * Math.PI / 2), P = (u, v) => [u * c - v * s, u * s + v * c]; x.moveTo(...P(50, 190)); x.quadraticCurveTo(...P(60, 60), ...P(190, 50)); } };
+      both(x, path, null, '#e8202a', 46);
+    }),
+    sweat: () => cv(340, 512, (x) => {   // 汗のしずく
+      const path = () => { x.beginPath(); x.moveTo(170, 40); x.bezierCurveTo(230, 160, 300, 250, 300, 340); x.bezierCurveTo(300, 420, 240, 480, 170, 480); x.bezierCurveTo(100, 480, 40, 420, 40, 340); x.bezierCurveTo(40, 250, 110, 160, 170, 40); x.closePath(); };
+      both(x, path, '#8fd0ff', '#2a78d0', 12);
+      x.fillStyle = '#fff'; x.beginPath(); x.ellipse(118, 350, 22, 48, -0.25, 0, Math.PI * 2); x.fill();
+    }),
+    heart: () => cv(560, 480, (x) => {   // ハート（大きいのと小さいの）
+      for (const [cx, cy, s] of [[230, 270, 190], [450, 120, 90]]) {
+        both(x, () => heart(x, cx, cy, s), '#ff5c8a', '#d0285a', 10);
+        x.fillStyle = 'rgba(255,255,255,0.85)'; x.beginPath(); x.ellipse(cx - 0.45 * s, cy - 0.32 * s, 0.13 * s, 0.2 * s, -0.6, 0, Math.PI * 2); x.fill();
+      }
+    }),
+    note: () => cv(512, 512, (x) => {   // 音符（2 つをつないだ八分音符）
+      const path = () => {
+        x.beginPath();
+        x.ellipse(150, 400, 70, 50, -0.4, 0, Math.PI * 2); x.moveTo(430, 360); x.ellipse(360, 360, 70, 50, -0.4, 0, Math.PI * 2);
+      };
+      const stems = () => { x.beginPath(); x.moveTo(212, 385); x.lineTo(212, 120); x.lineTo(422, 80); x.lineTo(422, 345); };
+      stems(); x.strokeStyle = '#fff'; x.lineWidth = 64; x.stroke();
+      both(x, path, '#40406a', '#40406a', 8);
+      stems(); x.strokeStyle = '#40406a'; x.lineWidth = 26; x.stroke();
+      x.beginPath(); x.moveTo(212, 120); x.lineTo(422, 80); x.lineWidth = 46; x.stroke();
+    }),
+    sparkle: () => cv(512, 512, (x) => {   // キラキラ（大 1・小 2）
+      for (const [cx, cy, r] of [[230, 280, 200], [420, 100, 75], [90, 90, 55]]) {
+        both(x, () => star(x, cx, cy, r, r * 0.2), '#ffe36a', '#e0a400', 8);
+        x.fillStyle = 'rgba(255,255,255,0.9)'; x.beginPath(); x.arc(cx, cy, r * 0.13, 0, Math.PI * 2); x.fill();
+      }
+    }),
+    bang: () => cv(256, 512, (x) => {   // ！
+      const path = () => { x.beginPath(); x.moveTo(66, 40); x.lineTo(190, 40); x.lineTo(152, 330); x.lineTo(104, 330); x.closePath(); x.moveTo(173, 425); x.arc(128, 425, 45, 0, Math.PI * 2); };
+      both(x, path, '#ff7a1a', '#c84800', 10);
+    }),
+    quest: () => cv(360, 512, (x) => {   // ？
+      const path = () => { x.beginPath(); x.arc(180, 170, 105, Math.PI * 1.08, Math.PI * 2.3); x.quadraticCurveTo(180, 270, 180, 320); };
+      path(); x.strokeStyle = '#fff'; x.lineWidth = 100; x.stroke();
+      path(); x.strokeStyle = '#2f7de0'; x.lineWidth = 66; x.stroke();
+      x.beginPath(); x.arc(180, 432, 44, 0, Math.PI * 2); x.fillStyle = '#fff'; x.lineWidth = 26; x.strokeStyle = '#fff'; x.stroke(); x.fillStyle = '#2f7de0'; x.fill();
+    }),
+    laugh: () => cv(512, 300, (x) => {   // 笑った線（右下から、左上へ向けて 3 本）
+      const path = () => { x.beginPath(); for (const [a, b, c, d] of [[300, 260, 70, 225], [330, 200, 150, 70], [380, 175, 330, 30]]) { x.moveTo(a, b); x.lineTo(c, d); } };
+      both(x, path, null, '#ff8a2a', 26);
+    }),
+  };
+  // [絵, 左右（顔の左の端・右の端から）, 横（モデルの画素。顔の幅 840 のとき）, 縦（顔の上の端から）, 高さ, 出す表情・動き]
+  const SPEC = [
+    ['anger', 'R', 194, 85, 290, { expr: ['怒り'], anim: ['pop', 'pulse'], period: 0.9 }],
+    ['sweat', 'R', 218, 343, 226, { expr: ['困り', 'ぐるぐる', '青ざめ'], anim: ['drip'], period: 1.8, amp: 70 }],
+    ['bang', 'R', 177, -32, 259, { expr: ['びっくり'], anim: ['pop', 'bob'], period: 0.6, amp: 25, pivot: [0.5, 1] }],
+    ['quest', 'R', 207, 24, 275, { expr: ['ぽかん'], anim: ['pop', 'sway'], period: 1.6, rot: 12, pivot: [0.5, 1] }],
+    ['note', 'L', -296, 227, 246, { expr: ['ω', 'にこ'], anim: ['float'], period: 2.4, amp: 80 }],
+    ['sparkle', 'L', -300, 82, 270, { expr: ['キラキラ', 'わーい'], anim: ['pop', 'twinkle'], period: 0.8 }],
+    ['heart', 'L', -309, 270, 280, { expr: ['ハート', '照れ'], anim: ['float'], period: 2.2, amp: 90 }],
+    ['laugh', 'L', -287, 56, 160, { expr: ['笑顔', 'わーい', 'にしし'], anim: ['pop', 'bob'], period: 0.9, amp: 30, pivot: [0.85, 0.85] }],
+  ];
+  let items = null;
+  const o = [0, 0];
+  function build() {
+    const F = pFace ? pFace.L : { x: 1090, y: 108, w: 820, h: 1062 }, k = F.w / 840;
+    items = SPEC.map(([art, side, dx, dy, h, sp]) => {
+      const c = ART[art](), H = h * k, W = H * (c.width / c.height);
+      const cx = (side === 'L' ? F.x : F.x + F.w) + dx * k, cy = F.y + dy * k;
+      const L = { x: cx - W / 2, y: cy - H / 2, w: W, h: H }, pv = sp.pivot || [0.5, 0.5];
+      const px = L.x + pv[0] * W, py = L.y + pv[1] * H;
+      const m = stripMesh(4); m.uv.set([0, 0, 1, 0, 0, 1, 1, 1]); m.idx.set([0, 1, 2, 1, 3, 2]);
+      return { sp, L, px, py, k, tex: makeTexture(c), mesh: m, fr: makeFrame({ surf: 'skin' }, px, py), w: 0, on: false, t0: 0 };
+    });
+  }
+  const use = () => PIXS.manpu && !MANPU_OWN;
+  return {
+    step(dt) {
+      if (!use()) return;
+      if (!items) build();
+      for (const it of items) {
+        const on = it.sp.expr.includes(exprName);
+        if (on && !it.on) it.t0 = frameT;
+        it.on = on;
+        it.w += ((on ? 1 : 0) - it.w) * (1 - Math.exp(-dt * (on ? 14 : 9)));
+      }
+    },
+    fix() {   // 固定表示（撮影用）: 今の表情の漫符を、出きった状態にする
+      if (!use()) return;
+      if (!items) build();
+      for (const it of items) if (it.sp.expr.includes(exprName)) { it.w = 1; it.on = true; }
+    },
+    draw() {
+      if (!use() || !items) return;
+      setBlend(false); setMask(NONE, NONE);
+      const z = PIXS.manpuSize;
+      for (const it of items) {
+        if (it.w <= 0.003) continue;
+        const sp = it.sp, A = emoteAnim(sp.anim, Math.max(0, (frameT - it.t0) / 1000), sp.period || 1.2, (sp.amp ?? 30) * it.k * z, (sp.rot ?? 8) * DEG, (sp.angle ?? 0) * DEG);
+        const a = it.w * A.a;
+        if (a <= 0.003) continue;
+        const L = it.L, P = it.mesh.pos, c = Math.cos(A.r), s = Math.sin(A.r);
+        for (let i = 0; i < 4; i++) {
+          const lx = (L.x + (i & 1) * L.w - it.px) * A.s * z, ly = (L.y + (i >> 1) * L.h - it.py) * A.s * z;
+          it.fr.apply(it.px + A.dx + lx * c - ly * s, it.py + A.dy + lx * s + ly * c, o);
+          P[i * 2] = o[0]; P[i * 2 + 1] = o[1];
+        }
+        uploadAll(it.mesh, 4, 6);
+        drawRaw(it.mesh, it.tex, a);
+      }
+    },
+  };
+})();
 
 // ---- 入力: マウス / デモ / Webカメラ / マイク / 自動まばたき ----------------
 const mouse = { x: 0, y: 0 };
@@ -4072,7 +4210,21 @@ if (model.mouthVector && model.mouthVector.style === 2) {
       b.addEventListener('click', () => setVals(o));
       lrow.appendChild(b);
     }
-    const all = items.concat(fpsIt, tv, lit);
+    // 漫符のセット（どのモデルにも掛けられる。モデルが自分の漫符を持っているときは、使えない）
+    root.insertAdjacentHTML('beforeend', '<h3 style="margin-top:10px">漫符</h3>');
+    const mprow = document.createElement('div'); mprow.className = 'row';
+    const mpl = document.createElement('label'); mpl.className = 'chk';
+    const mpcb = document.createElement('input'); mpcb.type = 'checkbox'; mpcb.id = 'manpuon'; mpcb.checked = PIXS.manpu; mpcb.disabled = MANPU_OWN;
+    mpl.appendChild(mpcb); mpl.appendChild(document.createTextNode(' 表情に合わせて、漫符を出す'));
+    mpcb.addEventListener('change', () => { PIXS.manpu = mpcb.checked; savePix(); });
+    mprow.appendChild(mpl); root.appendChild(mprow);
+    const mp = [{ key: 'manpuSize', label: '漫符の大きさ', min: 0.5, max: 2, step: 0.05, fmt: pct }];
+    buildSliders(root, mp, PIXS, savePix);
+    const mpnote = document.createElement('div'); mpnote.className = 'hint';
+    mpnote.textContent = MANPU_OWN ? 'このモデルには、専用の漫符があります（このセットは使いません）。'
+      : '怒り・困り・びっくり・ぽかん・ハート・キラキラ・笑顔などの表情のとき、頭のまわりに記号を出して動かします。どのモデルにも使える共通の絵なので、キャラの絵柄と合わないことがあります。';
+    root.appendChild(mpnote);
+    const all = items.concat(fpsIt, tv, lit, mp);
     const setVals = (o) => {
       for (const it of all) if (it.key in o) { PIXS[it.key] = o[it.key]; it.input.value = o[it.key]; it.show(); }
       if ('pal' in o) PIXS.pal = o.pal;
@@ -4080,6 +4232,7 @@ if (model.mouthVector && model.mouthVector.style === 2) {
       if ('maskType' in o) { PIXS.maskType = o.maskType; msel.value = o.maskType; }
       if ('lightColor' in o) { PIXS.lightColor = o.lightColor; cin.value = o.lightColor; }
       if ('lightMove' in o) { PIXS.lightMove = o.lightMove; mvs.value = o.lightMove; }
+      if ('manpu' in o) { PIXS.manpu = o.manpu; mpcb.checked = o.manpu; }
       if (['colors', 'vivid', 'pal', 'on', 'lit', 'rim', 'lightColor'].some((k) => k in o)) PIX.repick();
       PIXS.on = o.on != null ? o.on : PIXS.on;
       savePix(); sync();
@@ -4249,6 +4402,8 @@ $('#obsurl').addEventListener('click', () => {
   if (PIXS.lightColor !== PIXS.def.lightColor) p.set('liColor', PIXS.lightColor.slice(1));
   if (PIXS.pal !== PIXS.def.pal) p.set('pixPalName', PIXS.pal);
   if (PIXS.inter !== PIXS.def.inter) p.set('tvInter', PIXS.inter ? '1' : '0');
+  if (PIXS.manpu !== PIXS.def.manpu) p.set('manpu', PIXS.manpu ? '1' : '0');
+  if (PIXS.manpuSize !== PIXS.def.manpuSize) p.set('manpuSize', PIXS.manpuSize);
   p.set('cx', Math.round(VIEW.cx)); p.set('cy', Math.round(VIEW.cy)); p.set('zoom', r3(1060 / VIEW.half));
   if (Object.keys(set).length) p.set('set', JSON.stringify(set));
   const url = location.origin + location.pathname + '?' + p.toString();
@@ -4283,6 +4438,7 @@ if (fixed) {   // 固定表示のときは、表情を最初から掛けきっ�
   ex.eyeMul = e.eyeMul ?? 1; ex.mouthWidth = e.mouthWidth ?? 1; ex.eyeMulR = e.eyeMulR ?? 1; ex.eyeMulL = e.eyeMulL ?? 1;
   for (const d of e.diffs || []) diffW[d] = 1;
   for (const p of parts) if (p.emote && (p.L.emote.expr || []).includes(exprName)) { p.emote.w = 1; p.emote.on = true; }
+  MANPU.fix();
 }
 
 // ---- メインループ ----------------------------------------------------------
@@ -4316,6 +4472,7 @@ function step(time, dt) {
   const kd = hideSwap ? 1 - Math.exp(-dt * 40) : kx;
   for (const p of parts) if (p.diff) diffW[p.diff] = (diffW[p.diff] || 0) + ((on.has(p.diff) ? 1 : 0) - (diffW[p.diff] || 0)) * kd;
   for (const p of parts) if (p.emote) p.step(dt);   // 漫符（model.json のレイヤーの emote）
+  MANPU.step(dt);   // 漫符のセット
   resize();
   render(time, dt);
 }
