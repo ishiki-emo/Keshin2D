@@ -244,8 +244,9 @@ const prog = (() => {
       vUV = aUV; vScr = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }`));
   gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `#version 300 es
     precision highp float; in vec2 vUV; in vec2 vScr; out vec4 o;
-    uniform sampler2D uTex; uniform sampler2D uMask; uniform float uAlpha; uniform int uMode; // 0 通常 1 乗算 2 マスク描き込み
+    uniform sampler2D uTex; uniform sampler2D uMask; uniform float uAlpha; uniform int uMode; // 0 通常 1 乗算 2 マスク描き込み 3 レンズ
     uniform vec4 uSel1; uniform vec4 uSel2; uniform vec3 uTint;
+    uniform vec4 uLens; // レンズ（uMode 3）: x 地の白さ, y 光の筋の位置, z 光の筋の強さ, w 白く光る強さ
     void main(){
       vec4 c = texture(uTex, vUV);
       c.rgb *= uTint;
@@ -254,6 +255,14 @@ const prog = (() => {
       vec4 m = texture(uMask, vScr);
       if (dot(uSel1, vec4(1.0)) > 0.5) f *= dot(m, uSel1);
       if (dot(uSel2, vec4(1.0)) > 0.5) f *= dot(m, uSel2);
+      if (uMode == 3) {
+        // 絵の不透明な所 = レンズの形。左右のレンズは、絵の左半分・右半分。それぞれの中で、斜めの光の筋（太い 1 本と細い 1 本）を描く
+        float u = fract(vUV.x * 2.0), t = u * 0.75 + vUV.y * 0.65 - uLens.y;
+        float b = exp(-pow((t - 0.42) / 0.045, 2.0)) + 0.7 * exp(-pow((t - 0.56) / 0.02, 2.0));
+        float a = clamp(uLens.x + uLens.z * b + uLens.w, 0.0, 1.0) * c.a * uAlpha * f;
+        o = vec4(vec3(a), a);
+        return;
+      }
       c *= uAlpha * f;
       if (uMode == 1) o = vec4(vec3(1.0 - c.a) + c.rgb, 1.0); else o = c;
     }`));
@@ -265,7 +274,7 @@ const prog = (() => {
 })();
 gl.useProgram(prog);
 const U = {};
-for (const n of ['uView', 'uTex', 'uMask', 'uAlpha', 'uMode', 'uSel1', 'uSel2', 'uTint']) U[n] = gl.getUniformLocation(prog, n);
+for (const n of ['uView', 'uTex', 'uMask', 'uAlpha', 'uMode', 'uSel1', 'uSel2', 'uTint', 'uLens']) U[n] = gl.getUniformLocation(prog, n);
 gl.uniform3f(U.uTint, 1, 1, 1);
 gl.uniform1i(U.uTex, 0);
 gl.uniform1i(U.uMask, 1);
@@ -2117,6 +2126,15 @@ function drawRaw(mesh, tex, alpha) {
   gl.bindVertexArray(mesh.vao);
   gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
 }
+// レンズ（model.json のレイヤーの lens。書かなければ使わない = 前と同じ）: レイヤーの絵の形の中に、白い地・斜めの光の筋・一瞬白く光るのを、顔の向きで変えて描く。
+//   { base: 地の白さ, baseYaw: 横を向いたときに足す白さ（向きの sin に掛ける）, streak: 光の筋の強さ, move: [左右 1°あたり, 上下 1°あたり]（光の筋が動く量。レンズの幅の割合）,
+//     flash: { at: [左右°, 上下°], width: 広がり°, power: 強さ }（その向きを通るとき、レンズが一瞬白く光る） }
+function lensUniform(ls) {
+  const yd = Math.asin(pose.sinY) / DEG, pd = Math.asin(pose.sinP) / DEG, mv = ls.move || [0.012, 0.008], fl = ls.flash;
+  let w = 0;
+  if (fl) { const dy = yd - fl.at[0], dp = pd - fl.at[1], s = fl.width || 4; w = (fl.power || 0.8) * Math.exp(-(dy * dy + dp * dp) / (2 * s * s)); }
+  gl.uniform4f(U.uLens, (ls.base || 0) + (ls.baseYaw || 0) * Math.abs(pose.sinY), mv[0] * yd + mv[1] * pd, ls.streak || 0, w);
+}
 function setBlend(multiply) {
   gl.uniform1i(U.uMode, multiply ? 1 : 0);
   if (multiply) gl.blendFuncSeparate(gl.DST_COLOR, gl.ZERO, gl.ZERO, gl.ONE);
@@ -2301,7 +2319,9 @@ function render(time, dt) {
     setBlend(L.blend === 'multiply');
     setMask(p.lashFree && tune.lash > 0 ? NONE : p.sel1, p.sel2);   // まつげは、顔の輪郭の外へ出てよい（白目と瞳は、顔の中だけ）
     if (d.tint) gl.uniform3fv(U.uTint, d.tint);
+    if (L.lens) { lensUniform(L.lens); gl.uniform1i(U.uMode, 3); }
     drawRaw(p.mesh, p.tex, a);
+    if (L.lens) gl.uniform1i(U.uMode, 0);
     if (d.tint) gl.uniform3f(U.uTint, 1, 1, 1);
   }
 }
