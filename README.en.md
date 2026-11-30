@@ -94,7 +94,7 @@ The panel on the left has three levels. For everyday use you only need the top o
 | 口パクデモ (lip sync demo) | Shows a talking mouth without sound |
 | 表情 (expressions) | 22 including neutral. The 8 most used are on top and on the number keys 1–8; the rest are under ほかの表情 |
 | 背景 (background) | Light, dark, white, green (chroma key) or transparent |
-| 衣装 (outfit) | Only for models that have outfits (`outfits` in `model.json`; the two bundled models have none). 帽子をかぶる (wear the hat) takes off just the hat. The browser remembers the choice. Switching sweeps a sparkling band from the bottom up as the outfit changes. The O key cycles the outfits and the B key puts the hat on or off (also with the panel hidden) |
+| 衣装 (outfit) | Only for models that have outfits (`outfits` in `model.json`; the two bundled models have none). 帽子をかぶる (wear the hat) takes off just the hat. The browser remembers the choice. Switching sweeps a sparkling band from the bottom up as the outfit changes. A manga outfit (`"filter": "manga"`) keeps the usual clothes and turns the whole picture into a black-and-white manga look (screentone and solid black). The O key cycles the outfits and the B key puts the hat on or off (also with the panel hidden) |
 | Placement | Drag to move, scroll to resize, double-click to reset |
 | 隠す (hide) | Hides the panel (the H key toggles it). Move the mouse to get the ☰ button at the top left back |
 
@@ -140,7 +140,7 @@ Add them after `index.html?`, joined with `&`.
 | `hair` | `hair=0` | Hide the hair (for checking the face; shown by default) |
 | `ui` | `ui=0` | Hide the control panel |
 | `bg` | `bg=transparent` | Background (`room`, `dark`, `white`, `green`, `transparent`) |
-| `outfit`, `hat` | `outfit=xmas&hat=0` | The outfit (models with outfits only; the name is an `id` in that model's `outfits`), and whether to take off the hat |
+| `outfit`, `hat` | `outfit=xmas&hat=0`, `outfit=manga` | The outfit (models with outfits only; the name is an `id` in that model's `outfits`), and whether to take off the hat |
 | `mode` | `mode=demo` | Drive mode (`mouse`, `camera`, `demo` = the scripted act) |
 | `exp` | `exp=笑顔` | An expression, by its Japanese name; the model is held in it |
 | `yaw`, `pitch`, `roll` | `yaw=20` | Head turn, nod and tilt in degrees; the model is held there |
