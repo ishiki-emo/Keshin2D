@@ -2,6 +2,18 @@
 
 <p align="center"><strong>日本語</strong> | <a href="README.en.md">English</a></p>
 
+> [!NOTE]
+> **このリポジトリは、ろてじんさんが作った [rotejin/Keshin2D](https://github.com/rotejin/Keshin2D) のフォーク（改造版）です。** Keshin2D の本体・道具・同梱のモデルは、ろてじんさんの作品です。このソフトを MIT License で公開してくださったことに、感謝します。
+>
+> このフォークで足した物（どれも、モデルの設定に書いたときか、パネルで選んだときだけ効きます。何もしなければ、本家と同じ動きです）:
+>
+> - 衣装の着替え（帽子の髪よけ・着替えの演出）と、白黒の漫画風の加工
+> - ドット絵・ブラウン管風（走査線・にじみ・RGB の粒など）の表示と、簡易の光
+> - メガネ（2 点で合わせる硬い小物・レンズの光）と、漫符（表情に合わせて出る記号）
+> - キャラを作る道具の追加（衣装・小物の切り出しなど）
+>
+> **このフォークで足した所の不具合や質問は、本家ではなく、こちら（[ishiki-emo/Keshin2D](https://github.com/ishiki-emo/Keshin2D)）へお願いします。** 下のバッジ・デモのページ・作者への連絡先は、本家の物です。本家の最新版と、作者への応援は、[本家](https://github.com/rotejin/Keshin2D)からどうぞ。
+
 <p align="center"><strong>キャラクターの絵を、ブラウザで動かす 2D アバターです。絵 1 枚から、自分のキャラクターのモデルも作れます。</strong></p>
 <p align="center"><strong>A 2D avatar that runs in your browser, with tools to build your own model from one character picture.</strong></p>
 
@@ -252,6 +264,8 @@ Python が入っていないか、古い版です。<https://www.python.org/down
 [Issue](https://github.com/rotejin/Keshin2D/issues/new/choose) から、テンプレートを選んで書いてください。書いてほしいことは [SUPPORT.md](.github/SUPPORT.md) にあります。脆弱性は公開の Issue に書かず、[SECURITY.md](.github/SECURITY.md) の方法で報告してください。
 
 そのほかの作者への連絡は、X（[@rotejin](https://x.com/rotejin)）へどうぞ。
+
+**このフォークで足した機能についての質問・不具合は、本家ではなく、[ishiki-emo/Keshin2D](https://github.com/ishiki-emo/Keshin2D) へお願いします**（上の Issue と X は、本家の窓口です）。
 
 ## プライバシー
 
