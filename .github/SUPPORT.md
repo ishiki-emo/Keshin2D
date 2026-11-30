@@ -1,5 +1,7 @@
 # サポート / Support
 
+このリポジトリは、[rotejin/Keshin2D](https://github.com/rotejin/Keshin2D) のフォーク（改造版）です。**このフォークで足した機能の質問・不具合は、本家ではなく、このリポジトリへお願いします。** 本家にもある問題か分からないときも、まずこちらへどうぞ。
+
 個人で作っているプロジェクトのため、返事や修正は できる範囲で行います。
 
 ## 先に見てほしいもの
@@ -10,7 +12,7 @@
 
 ## 質問・不具合の報告
 
-[Issue](https://github.com/rotejin/Keshin2D/issues/new/choose) から、内容に合うテンプレートを選んでください。
+このリポジトリの [Issue](https://github.com/ishiki-emo/Keshin2D/issues/new/choose) から、内容に合うテンプレートを選んでください。
 
 - **不具合の報告**: 開かない、動きや表示がおかしい
 - **キャラクター作りの相談**: `partsgen/` の道具で、キャラを作るときにうまくいかない
@@ -18,9 +20,10 @@
 
 脆弱性は Issue に書かず、[セキュリティポリシー](SECURITY.md) の方法で報告してください。
 
-## 作者への連絡
+## 連絡先
 
-Issue に合わない連絡は、作者の X（[@rotejin](https://x.com/rotejin)）へどうぞ。不具合や質問は、同じことで困った人も見られるように、なるべく Issue にお願いします。
+- **このフォークについて**: このリポジトリの [Issue](https://github.com/ishiki-emo/Keshin2D/issues) へ。同じことで困った人も見られるように、なるべく Issue にお願いします。
+- **本家の Keshin2D そのものと、その作者（ろてじんさん）について**: [本家](https://github.com/rotejin/Keshin2D)の案内と、作者の X（[@rotejin](https://x.com/rotejin)）からどうぞ。
 
 ## 書いてほしいこと
 
@@ -41,4 +44,6 @@ Issue は誰でも見られます。スクリーンショットやファイル�
 
 ## English
 
-Support is best-effort. Please check [Troubleshooting](../README.en.md#troubleshooting) in the English README first, then open an [issue](https://github.com/rotejin/Keshin2D/issues/new/choose) with your operating system, browser and version, the model you used, how you opened it (`start.bat`, the demo page or OBS) and the steps to reproduce. Questions in English are welcome. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). For anything else, contact the author on X: [@rotejin](https://x.com/rotejin).
+This repository is a fork of [rotejin/Keshin2D](https://github.com/rotejin/Keshin2D). **Please send questions and bug reports about the features added in this fork here, not to the original.** If you are not sure whether the original has the same problem, start here too.
+
+Support is best-effort. Please check [Troubleshooting](../README.en.md#troubleshooting) in the English README first, then open an [issue in this repository](https://github.com/ishiki-emo/Keshin2D/issues/new/choose) with your operating system, browser and version, the model you used, how you opened it (`start.bat`, the demo page or OBS) and the steps to reproduce. Questions in English are welcome. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). For the original Keshin2D and its author, see [the original repository](https://github.com/rotejin/Keshin2D) and the author's X account ([@rotejin](https://x.com/rotejin)).
