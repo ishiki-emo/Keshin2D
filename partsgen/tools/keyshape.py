@@ -66,6 +66,9 @@
   --static-min <面積>（eye だけ。--dark-static と一緒に。書かなければ 0 = 前と同じ）: 見本の中の「白目から離れた、濃い塊」のうち、この画素数より小さい物は、
          動かない線にしない。目尻のはねのそばの短い毛・下まつげの点が、白目から離れた小さな塊になり、広げて、シートの帯から四角く抜かれる
          （はねの付け根に、四角い欠けができる）。眉のふち・耳の線・鼻の影（動かない線にしたい物）は、ずっと大きい
+  --dark-core <太さ>（eye だけ。--dark-static と一緒に。書かなければ 15 = 前と同じ）: --dark-static が「細い線」と見なす太さの上限（CW×CH の上の画素）。
+         輪郭線が太い絵柄（輪郭線が 15 画素以上あり、帯と同じ赤茶がかった黒）では、輪郭線が「太い面」として残り、目尻のはねとつながって、
+         帯ごと、コマのふちに触れる塊として外される（帯が、全部、赤茶の線になる）。輪郭線より太く、帯の本体より細い値にする（例 25）
 """
 import sys, os, json
 import numpy as np, cv2
@@ -86,6 +89,7 @@ STATIC_MIN = 0             # 白目から離れた濃い塊のうち、これよ
 SOFT_LINES = False         # 下まつげ・目尻の絵を、肌より暗いぶんだけ不透明にした、なめらかな絵にする（--soft-lines。False なら前と同じ）
 LASH_RB = 30               # 濃いまつげと見なす、赤みの幅（R − B が、これ未満。--lash-rb。30 なら前と同じ）
 LASH_LUM = 84              # 濃いまつげと見なす、明るさの上限（--lash-lum。84 なら前と同じ）
+DARK_CORE = 15             # --dark-static が細い線と見なす太さの上限（--dark-core。15 なら前と同じ）
 
 
 def dark_static(ref):
@@ -95,7 +99,7 @@ def dark_static(ref):
     r, g, b = ref[..., 0], ref[..., 1], ref[..., 2]
     lum = 0.3 * r + 0.59 * g + 0.11 * b
     dk = ((lum < LASH_LUM) & ((r - b) < LASH_RB)).astype(np.uint8)
-    core = cv2.morphologyEx(dk, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15)))   # 輪郭線は、太さ 8〜10 画素（CW×CH の上で）
+    core = cv2.morphologyEx(dk, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (DARK_CORE, DARK_CORE)))   # 輪郭線は、太さ 8〜10 画素（CW×CH の上で）
     thin = dk & (1 - cv2.dilate(core, np.ones((3, 3), np.uint8)))
     n, lab, st, _ = cv2.connectedComponentsWithStats(thin, connectivity=8)
     m = np.zeros((CH, CW), np.uint8)
@@ -723,6 +727,8 @@ if __name__ == "__main__":
         i_ = sys.argv.index("--lash-rb"); LASH_RB = float(sys.argv[i_ + 1]); del sys.argv[i_:i_ + 2]
     if "--lash-lum" in sys.argv:
         i_ = sys.argv.index("--lash-lum"); LASH_LUM = float(sys.argv[i_ + 1]); del sys.argv[i_:i_ + 2]
+    if "--dark-core" in sys.argv:
+        i_ = sys.argv.index("--dark-core"); DARK_CORE = int(sys.argv[i_ + 1]); del sys.argv[i_:i_ + 2]
     if len(sys.argv) < 8 or sys.argv[1] not in ("eye", "mouth"):
         sys.exit(__doc__)
     (do_eye if sys.argv[1] == "eye" else do_mouth)(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5].split(","), sys.argv[6], sys.argv[7])

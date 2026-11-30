@@ -2,6 +2,18 @@
 
 <p align="center"><a href="README.md">日本語</a> | <strong>English</strong></p>
 
+> [!NOTE]
+> **This repository is a fork of [rotejin/Keshin2D](https://github.com/rotejin/Keshin2D) by rotejin.** The engine, the tools and the bundled models of Keshin2D are rotejin's work. Many thanks for publishing it under the MIT License.
+>
+> What this fork adds (each one takes effect only when a model's settings ask for it or when you choose it in the panel; otherwise it behaves like the original):
+>
+> - Outfit changes (hat hair cut, a changing effect) and a black-and-white manga filter
+> - Pixel-art and CRT-style display (scanlines, bleed, RGB mask and more) and a simple light
+> - Glasses (a rigid accessory fitted to two points, lens glare) and manga symbols that follow expressions
+> - Additions to the character-building tools (outfits, splitting accessories and more)
+>
+> **Please send bugs and questions about the additions to this fork ([ishiki-emo/Keshin2D](https://github.com/ishiki-emo/Keshin2D)), not to the original.** The badges, the demo page and the author's contacts below belong to the original. For the latest original version and to support the author, visit [the original repository](https://github.com/rotejin/Keshin2D).
+
 <p align="center"><strong>A 2D avatar that runs in your browser, with tools to build your own model from one character picture.</strong></p>
 
 <p align="center">
@@ -94,6 +106,7 @@ The panel on the left has three levels. For everyday use you only need the top o
 | 口パクデモ (lip sync demo) | Shows a talking mouth without sound |
 | 表情 (expressions) | 22 including neutral. The 8 most used are on top and on the number keys 1–8; the rest are under ほかの表情 |
 | 背景 (background) | Light, dark, white, green (chroma key) or transparent |
+| 衣装 (outfit) | Only for models that have outfits (`outfits` in `model.json`; the two bundled models have none). 帽子をかぶる (wear the hat) takes off just the hat. The browser remembers the choice. Switching sweeps a sparkling band from the bottom up as the outfit changes. A manga outfit (`"filter": "manga"`) keeps the usual clothes and turns the whole picture into a black-and-white manga look (screentone and solid black). The O key cycles the outfits and the B key puts the hat on or off (also with the panel hidden) |
 | Placement | Drag to move, scroll to resize, double-click to reset |
 | 隠す (hide) | Hides the panel (the H key toggles it). Move the mouse to get the ☰ button at the top left back |
 
@@ -108,6 +121,7 @@ The panel on the left has three levels. For everyday use you only need the top o
 | 向きの上限 (turn limits) | The nine direction buttons hold the head at the limit in that direction, so you can adjust the left/right, up, down and tilt limits while looking at it |
 | マイクの口パク (mic lip sync) | Mouth size, noise gate and voice pitch. If the mouth shapes do not match your voice, use 声を覚えさせる (teach your voice), which walks you through the five vowels |
 | 母音の口の大きさ (vowel shapes) | Pressing a vowel holds that mouth shape, so you can set its opening, width and height |
+| 見た目 (look: pixel art, TV, light) | Effects over the picture, all off at first. **Pixel art** (cell size, number of colours, dither, vividness, keeping unchanged cells; presets for 4 colours, green 4 colours and "dot toon"; the P key toggles it), **frame skipping** (redraws per second), **TV** (scanlines, interlace, bleed, vignette, the RGB mask of a CRT and its pitch; a "CRT backlight" preset) and **light** (a simple light that guesses depth from the shape of the picture: face light, rim light, direction, colour and motion; presets). Writing `pixel`, `tv` and `light` in a model's `model.json` makes them that model's defaults |
 
 **キャラを作る人向け (for model authors)** holds the detailed values used to set a model's defaults. You do not need to open it for everyday use.
 
@@ -139,7 +153,11 @@ Add them after `index.html?`, joined with `&`.
 | `hair` | `hair=0` | Hide the hair (for checking the face; shown by default) |
 | `ui` | `ui=0` | Hide the control panel |
 | `bg` | `bg=transparent` | Background (`room`, `dark`, `white`, `green`, `transparent`) |
+| `outfit`, `hat` | `outfit=xmas&hat=0`, `outfit=manga` | The outfit (models with outfits only; the name is an `id` in that model's `outfits`), and whether to take off the hat |
 | `mode` | `mode=demo` | Drive mode (`mouse`, `camera`, `demo` = the scripted act) |
+| `pixel`, `pixColors`, `pixDither`, `pixVivid`, `pixKeep`, `pixFps`, `pixPalName`, `pixPal` | `pixel=120&pixColors=4` | Pixel art (`pixel` = rows of cells, 0 for off) and its settings |
+| `tvScan`, `tvInter`, `tvBleed`, `tvVig`, `tvMask`, `tvMaskType`, `tvMaskN` | `tvScan=0.35&tvMask=0.4` | TV look (scanlines, interlace, bleed, vignette, RGB mask, mask layout, mask pitch) |
+| `liLit`, `liRim`, `liAng`, `liColor`, `liMove` | `liRim=0.8&liAng=70` | Light (face light, rim light, direction, colour, motion) |
 | `exp` | `exp=笑顔` | An expression, by its Japanese name; the model is held in it |
 | `yaw`, `pitch`, `roll` | `yaw=20` | Head turn, nod and tilt in degrees; the model is held there |
 | `cx`, `cy`, `zoom` | `zoom=2&cy=800` | View centre and size (the saved placement is then ignored) |
@@ -250,6 +268,8 @@ Tuning values are stored in the browser and keep working. Nothing is installed, 
 Open an [issue](https://github.com/rotejin/Keshin2D/issues/new/choose) and pick a template. [SUPPORT.md](.github/SUPPORT.md) lists what to include. Do not report vulnerabilities in public issues; follow [SECURITY.md](.github/SECURITY.md).
 
 For anything else, contact the author on X: [@rotejin](https://x.com/rotejin).
+
+**For questions and bugs about the features added in this fork, please use [ishiki-emo/Keshin2D](https://github.com/ishiki-emo/Keshin2D), not the original** (the issues and X account above belong to the original).
 
 ## Privacy
 

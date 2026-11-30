@@ -229,7 +229,8 @@ bakeClip(byName['カーディガン影L'], byName['シャツ']);
 
 // ---- WebGL -----------------------------------------------------------------
 const view = $('#view');
-const gl = view.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: true });
+// 帽子の髪よけ（レイヤーの hairCut）があるモデルだけ、ステンシルを使う（無いモデルは、前と同じ）
+const gl = view.getContext('webgl2', Object.assign({ alpha: true, premultipliedAlpha: true, antialias: true }, LAYERS.some((L) => L.hairCut) ? { stencil: true } : {}));
 if (!gl) { status('WebGL2 が使えません'); throw new Error('no webgl2'); }
 const prog = (() => {
   const sh = (type, src) => {
@@ -244,17 +245,35 @@ const prog = (() => {
       vUV = aUV; vScr = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }`));
   gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `#version 300 es
     precision highp float; in vec2 vUV; in vec2 vScr; out vec4 o;
-    uniform sampler2D uTex; uniform sampler2D uMask; uniform float uAlpha; uniform int uMode; // 0 通常 1 乗算 2 マスク描き込み
+    uniform sampler2D uTex; uniform sampler2D uMask; uniform float uAlpha; uniform int uMode; // 0 通常 1 乗算 2 マスク描き込み 3 レンズ 4 形だけ（ステンシル用）
     uniform vec4 uSel1; uniform vec4 uSel2; uniform vec3 uTint;
+    uniform vec4 uLens; // レンズ（uMode 3）: x 地の白さ, y 光の筋の位置, z 光の筋の強さ, w 白く光る強さ
+    uniform vec4 uWipe; // 着替えのワイプ: x 0 なし・1 線より下を出す・2 線より上を出す, y 線の高さ（モデルの座標）, z レイヤーの上の端, w レイヤーの高さ
     void main(){
       vec4 c = texture(uTex, vUV);
       c.rgb *= uTint;
       if (uMode == 2) { o = vec4(c.a * uAlpha); return; }
+      float wf = 1.0, wg = 0.0;
+      if (uWipe.x > 0.5) {   // 絵の中の高さ（動いても、絵に付いている）で切るので、境目は、体の動きに付いていく
+        float yR = uWipe.z + vUV.y * uWipe.w, sw = smoothstep(uWipe.y - 6.0, uWipe.y + 6.0, yR);
+        wf = uWipe.x < 1.5 ? sw : 1.0 - sw;
+        wg = exp(-pow((yR - uWipe.y) / 26.0, 2.0));
+      }
+      if (uMode == 4) { if (c.a * wf < 0.5) discard; o = vec4(0.0); return; }
       float f = 1.0;
       vec4 m = texture(uMask, vScr);
       if (dot(uSel1, vec4(1.0)) > 0.5) f *= dot(m, uSel1);
       if (dot(uSel2, vec4(1.0)) > 0.5) f *= dot(m, uSel2);
-      c *= uAlpha * f;
+      if (uMode == 3) {
+        // 絵の不透明な所 = レンズの形。左右のレンズは、絵の左半分・右半分。それぞれの中で、斜めの光の筋（太い 1 本と細い 1 本）を描く
+        float u = fract(vUV.x * 2.0), t = u * 0.75 + vUV.y * 0.65 - uLens.y;
+        float b = exp(-pow((t - 0.42) / 0.045, 2.0)) + 0.7 * exp(-pow((t - 0.56) / 0.02, 2.0));
+        float a = clamp(uLens.x + uLens.z * b + uLens.w, 0.0, 1.0) * c.a * uAlpha * f;
+        o = vec4(vec3(a), a);
+        return;
+      }
+      c *= uAlpha * f * wf;
+      if (wg > 0.0 && uMode == 0) c.rgb = mix(c.rgb, c.a * vec3(1.0, 0.95, 0.78), wg * 0.8);   // 境目を、光らせる
       if (uMode == 1) o = vec4(vec3(1.0 - c.a) + c.rgb, 1.0); else o = c;
     }`));
   gl.bindAttribLocation(p, 0, 'aPos');
@@ -265,7 +284,7 @@ const prog = (() => {
 })();
 gl.useProgram(prog);
 const U = {};
-for (const n of ['uView', 'uTex', 'uMask', 'uAlpha', 'uMode', 'uSel1', 'uSel2', 'uTint']) U[n] = gl.getUniformLocation(prog, n);
+for (const n of ['uView', 'uTex', 'uMask', 'uAlpha', 'uMode', 'uSel1', 'uSel2', 'uTint', 'uLens', 'uWipe']) U[n] = gl.getUniformLocation(prog, n);
 gl.uniform3f(U.uTint, 1, 1, 1);
 gl.uniform1i(U.uTex, 0);
 gl.uniform1i(U.uMask, 1);
@@ -395,7 +414,7 @@ const crown = (r) => (y) => (y < 300 ? r * Math.sqrt(Math.max(0.04, 1 - ((300 - 
 // どれも同じ面（SHELL.hat）で動かすので、分けた所のつなぎ目は、ずれない。ドームの高さ（y0・h）は、分けた全部を合わせた範囲で決める
 // （分けないモデルは、前と同じく、最初の 1 枚の範囲）
 const HAT_L = (() => {
-  const a = LAYERS.filter((L) => L.path === '頭/帽子');
+  const a = LAYERS.filter((L) => L.path === '頭/帽子' && !L.hairCut);
   if (!Array.isArray(model.hatParts) || a.length < 2) return a[0];
   const b = a.filter((L) => L.name === '帽子' || model.hatParts.includes(L.name));
   if (b.length < 2) return a[0];
@@ -1388,9 +1407,14 @@ function earDeform(x, y, out) {
 //   stand: true（上へ伸びる毛 sprout は、書かなければ true。ほかは false = 前と同じ）: 面から立っている物。位置は、付いている点と同じに動かし、
 //          向きは、頭のかしげだけを写す（面の縮みは写さない）。面に寝ている物（ヘアピン）は、面と一緒に縮むが、面から立つ毛は、縮まない。
 //          写すと、右を向いたときだけ幅が 1 割 狭くなり（左では狭くならない）、下を向くと高さが 6% 縮んだ
+//   anchors: [[x1, y1], [x2, y2]]（書かなければ前と同じ = 1 点）: 2 つの点に合わせる。位置は 2 点のまん中、横の向き・縮みは 2 点を結ぶ線、
+//          縦は 2 点での縦の縮みの平均（メガネ: 左右の瞳のまん中に置くと、どの向きでも、レンズが目の上に来る。1 点で合わせると、
+//          鼻の付け根では鼻すじの坂を拾って左右で縮み方が逆になり、眉間では目より大きく横へ動いて、メガネが顔の外へはみ出した）
 const FRAME_H = 12;
 function makeFrame(spec, ax0, ay0, standDef = false) {
-  const ax = spec.anchor ? spec.anchor[0] : ax0, ay = spec.anchor ? spec.anchor[1] : ay0;
+  const two = Array.isArray(spec.anchors) && spec.anchors.length === 2 ? spec.anchors : null;
+  const ax = two ? (two[0][0] + two[1][0]) / 2 : spec.anchor ? spec.anchor[0] : ax0;
+  const ay = two ? (two[0][1] + two[1][1]) / 2 : spec.anchor ? spec.anchor[1] : ay0;
   const stand = typeof spec.stand === 'boolean' ? spec.stand : standDef;
   const f = { ax, ay, stamp: -1, p: [0, 0], J: [1, 0, 0, 1] }, o0 = [0, 0], o1 = [0, 0], o2 = [0, 0];
   let F = null, g = null;
@@ -1412,6 +1436,17 @@ function makeFrame(spec, ax0, ay0, standDef = false) {
       f.p[0] = o0[0]; f.p[1] = o0[1];
       const a = Math.atan2(pose.sr, pose.cr), ca = Math.cos(a), sa = Math.sin(a);
       f.J[0] = ca; f.J[1] = -sa; f.J[2] = sa; f.J[3] = ca;
+      return;
+    }
+    if (two) {
+      const o3 = [0, 0], o4 = [0, 0];
+      F(two[0][0], two[0][1], o0); F(two[1][0], two[1][1], o1);
+      F(two[0][0], two[0][1] + FRAME_H, o2); F(two[1][0], two[1][1] + FRAME_H, o3);
+      f.p[0] = (o0[0] + o1[0]) / 2; f.p[1] = (o0[1] + o1[1]) / 2;
+      const jy0 = (o2[0] - o0[0] + o3[0] - o1[0]) / (2 * FRAME_H), jy1 = (o2[1] - o0[1] + o3[1] - o1[1]) / (2 * FRAME_H);
+      const dx = two[1][0] - two[0][0], dy = two[1][1] - two[0][1];
+      o4[0] = o1[0] - o0[0] - jy0 * dy; o4[1] = o1[1] - o0[1] - jy1 * dy;
+      f.J[0] = o4[0] / dx; f.J[1] = jy0; f.J[2] = o4[1] / dx; f.J[3] = jy1;
       return;
     }
     F(ax, ay, o0); F(ax + FRAME_H, ay, o1); F(ax, ay + FRAME_H, o2);
@@ -1446,8 +1481,48 @@ function eyeFollowPart(sel) {
     out[0] = lerp(oa[0], ob[0], w); out[1] = lerp(oa[1], ob[1], w);
   } };
 }
+// 漫符（model.json のレイヤーの emote。書かなければ無し = 前と同じ）: 決まった表情のときだけ出し、動きを付ける。頭と一緒に動く（frame。既定は顔の面）。
+//   { expr: [表情の名前…], anim: ['pop' ぽんと出る | 'pulse' どくんと脈打つ | 'drip' 下へすべって消える | 'float' 浮かんで消える | 'twinkle' またたく |
+//     'sway' 左右に傾いて揺れる | 'bob' 上下にはずむ …], period: 1 回の秒数, amp: 動く量（モデルの画素）, rot: 揺れの角度（°）, pivot: [x, y]（絵の箱の中の割合）, frame: {…} }
+function emotePart(L) {
+  const sp = L.emote, pv = sp.pivot || [0.5, 0.5], px = L.x + pv[0] * L.w, py = L.y + pv[1] * L.h;
+  const fr = makeFrame(sp.frame || { surf: 'skin' }, px, py), an = sp.anim || ['pop'], P = sp.period || 1.2, amp = sp.amp ?? 30, rot = (sp.rot ?? 8) * DEG, ang = (sp.angle ?? 0) * DEG;
+  const st = { w: 0, on: false, t0: 0, stamp: -1, s: 1, r: 0, dx: 0, dy: 0, a: 1 };
+  const calc = () => {
+    if (st.stamp === frameT) return;
+    st.stamp = frameT;
+    const t = Math.max(0, (frameT - st.t0) / 1000), ph = (t % P) / P;
+    let s = 1, r = ang, dx = 0, dy = 0, a = 1;
+    for (const k of an) {
+      if (k === 'pop') s *= t < 0.6 ? clamp(1 - Math.exp(-t * 9) * Math.cos(t * 16), 0, 1.4) : 1;
+      else if (k === 'pulse') s *= 1 + 0.16 * (ph < 0.14 ? Math.sin(ph / 0.14 * Math.PI) : 0) + 0.09 * (ph > 0.22 && ph < 0.34 ? Math.sin((ph - 0.22) / 0.12 * Math.PI) : 0);
+      else if (k === 'drip') { dy += amp * ph * ph; a *= ph < 0.12 ? ph / 0.12 : ph > 0.75 ? (1 - ph) / 0.25 : 1; }
+      else if (k === 'float') { dy -= amp * ph; dx += amp * 0.18 * Math.sin(TAU * ph * 1.5); a *= Math.sin(Math.PI * ph); s *= 0.8 + 0.3 * ph; }
+      else if (k === 'twinkle') { const v = 0.5 + 0.5 * Math.sin(TAU * ph); s *= 0.82 + 0.28 * v; a *= 0.55 + 0.45 * v; }
+      else if (k === 'sway') r += rot * Math.sin(TAU * t / P);
+      else if (k === 'bob') dy -= amp * 0.3 * Math.abs(Math.sin(Math.PI * t / P));
+    }
+    Object.assign(st, { s, r, dx, dy, a });
+  };
+  return {
+    cell: 30, emote: st,
+    step: (dt) => {
+      const on = (sp.expr || []).includes(exprName);
+      if (on && !st.on) st.t0 = frameT;
+      st.on = on;
+      st.w += ((on ? 1 : 0) - st.w) * (1 - Math.exp(-dt * (on ? 14 : 9)));
+    },
+    alpha: () => { calc(); return st.w * st.a; },
+    deform: (x, y, out) => {
+      calc();
+      const lx = (x - px) * st.s, ly = (y - py) * st.s, c = Math.cos(st.r), s = Math.sin(st.r);
+      fr.apply(px + st.dx + lx * c - ly * s, py + st.dy + lx * s + ly * c, out);
+    },
+  };
+}
 function classify(L) {
   const n = L.name, path = L.path;
+  if (L.emote) return emotePart(L);
   if (PHYS_BY_LAYER[n]) return physPart(L, PHYS_BY_LAYER[n]);
   // model.json の eyeAttach（レイヤーの名前の一覧。書かなければ、無し = 前と同じ）: 肌の絵から分けた、目のすぐ下の印（ほほの斜線・点）。
   // 肌の絵に入れたままだと、下を向くと、目が印の上へ滑って隠れ、上を向くと、印が口の横まで取り残される。顔の輪郭の内側だけに描く
@@ -2010,7 +2085,7 @@ function makeLayer(drawFn, sel1, sel2, alpha = 1) {
   gl.uniform1i(U.uMode, 0); gl.blendFunc(gl.ONE, gl.ONE);
   setMask(NONE, NONE);
   drawFn();
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, drawTarget);
   setBlend(false); setMask(sel1, sel2);
   gl.uniform4f(U.uView, 0, 0, 1, 1);
   drawRaw(fsQuad, layerTex, alpha);
@@ -2019,6 +2094,7 @@ function makeLayer(drawFn, sel1, sel2, alpha = 1) {
 
 // ---- 描画リストを組む ------------------------------------------------------
 const draws = [];      // 描く順
+const hairCuts = [];   // 帽子の髪よけ（レイヤーの hairCut）。その衣装で帽子をかぶっているとき、この形の中の髪を描かない
 const parts = [];      // 毎フレーム頂点を更新するもの
 function addPart(L) {
   const p = classify(L);
@@ -2047,6 +2123,7 @@ function addPart(L) {
     }
     if (L.path.startsWith('頭/顔/口')) { if (!mouthDone) { draws.push({ mouth: true }); mouthDone = true; } continue; }
     if (L.path === '頭/前髪' && !diffDone) { diffDone = true; for (const p of faceDiff) draws.push({ p }); }   // 差分は眉の上・前髪（いちばん下のレイヤー）の下
+    if (L.hairCut) continue;   // 帽子の髪よけは、ほかの全部のあとで作る（髪の揺れのばねを作る順番が変わると、いつもの服の髪の動きまで変わったため）
     const p = addPart(L);
     if (!p) continue;
     draws.push({ p });
@@ -2054,6 +2131,7 @@ function addPart(L) {
     if (L.name === 'ハイライト1L') for (const d of irisDiff('L')) draws.push({ p: d });
     if (L.path === '頭/顔/眉毛') browParts.push(p);
   }
+  for (const L of LAYERS) if (L.hairCut) { const p = addPart(L); if (p) hairCuts.push(p); }   // 帽子の髪よけ: 描かない（ステンシルに形だけ書く）
   // まつげを、髪の上にも重ねる（キーの形の目だけ。model.json の lashOver）
   const lashOver = q.has('lashOver') ? +q.get('lashOver') : model.lashOver;   // ?lashOver= で試せる
   if (lashOver > 0) for (const k of ['R', 'L']) if (eyes[k].ke) draws.push({ keyEye: k, over: lashOver });
@@ -2062,6 +2140,554 @@ function addPart(L) {
 }
 const pFace = parts.find((p) => p.L.name === '輪郭ベース');
 const pWhiteR = parts.find((p) => p.L.name === '白目R'), pWhiteL = parts.find((p) => p.L.name === '白目L');
+
+// ---- 漫画（白黒）の加工 ------------------------------------------------------
+// model.json の outfits に "filter": "manga" の衣装があるモデルだけ使う（無いモデルは、前と同じ = 画面へ直接描く）。
+// その衣装のときは、全部をいったん別の描画先へ描いてから、白黒の漫画風（白・トーン 2 段・ベタ・線）に変えて、画面へ出す。
+// 調整は、その衣装の "manga": { "levels": [白の下限, 薄いトーンの下限, 濃いトーンの下限]（明るさ 0〜1）, "tone": [薄い, 濃い]（点の面積の割合）,
+//   "cell": トーンの点の間隔（モデルの画素）, "line": 色の境目に足す線の強さ（0 で足さない）, "gamma": 明るさの補正 }
+const POST = (() => {
+  if (!(Array.isArray(model.outfits) && model.outfits.some((o) => o && o.filter === 'manga'))) return null;
+  const sh = (type, src) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, `#version 300 es
+    void main(){ vec2 v = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(v * 2.0 - 1.0, 0.0, 1.0); }`));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `#version 300 es
+    precision highp float; out vec4 o;
+    uniform sampler2D uSrc;
+    uniform vec4 uLv;    // x 白の下限, y 薄いトーンの下限, z 濃いトーンの下限, w 明るさの補正（gamma）
+    uniform vec4 uTn;    // x 薄いトーンの点の面積, y 濃いトーンの点の面積, z 点の間隔（画面の画素）, w 線の強さ
+    uniform vec4 uWp;    // x 0 全部漫画・1 線より下が漫画・2 線より上が漫画, y 線の高さ（画面の上からの画素）, z 光る幅（画素）, w 画面の高さ
+    float lumAt(ivec2 q){ vec4 c = texelFetch(uSrc, q, 0); return dot(c.rgb, vec3(0.299, 0.587, 0.114)) + 1.0 - c.a; }   // 白い紙の上に置いた明るさ
+    float dotCov(vec2 px, float k){   // 45° 傾けた網点。k = 黒い点の面積の割合
+      vec2 r = vec2(px.x + px.y, px.y - px.x) * 0.70710678 / uTn.z;
+      float d = length(fract(r) - 0.5), rad = sqrt(k / 3.14159265), aa = 0.7 / uTn.z;
+      return 1.0 - smoothstep(rad - aa, rad + aa, d);
+    }
+    void main(){
+      ivec2 q = ivec2(gl_FragCoord.xy);
+      vec4 c = texelFetch(uSrc, q, 0);
+      if (c.a < 0.004) { o = vec4(0.0); return; }
+      vec3 rgb = c.rgb / c.a;
+      float L = pow(clamp(dot(rgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0), uLv.w);
+      // 明るさで 4 段に分ける（白・薄いトーン・濃いトーン・ベタ）。境目は少しだけぼかす
+      float w = 0.012;
+      float s1 = smoothstep(uLv.x - w, uLv.x + w, L), s2 = smoothstep(uLv.y - w, uLv.y + w, L), s3 = smoothstep(uLv.z - w, uLv.z + w, L);
+      vec2 px = gl_FragCoord.xy;
+      float ink = mix(1.0, mix(dotCov(px, uTn.y), mix(dotCov(px, uTn.x), 0.0, s1), s2), s3);
+      // 色の境目に、線を足す（白黒にすると、同じ明るさの色の境目が消えるため）
+      if (uTn.w > 0.0) {
+        float gx = lumAt(q + ivec2(1, 0)) - lumAt(q - ivec2(1, 0)), gy = lumAt(q + ivec2(0, 1)) - lumAt(q - ivec2(0, 1));
+        ink = max(ink, smoothstep(0.18, 0.42, length(vec2(gx, gy)) * uTn.w));
+      }
+      vec3 m = vec3(1.0 - ink);
+      float fm = 1.0, glow = 0.0;
+      if (uWp.x > 0.5) {
+        float y = uWp.w - gl_FragCoord.y, sw = smoothstep(uWp.y - 4.0, uWp.y + 4.0, y);
+        fm = uWp.x < 1.5 ? sw : 1.0 - sw;
+        glow = exp(-pow((y - uWp.y) / uWp.z, 2.0));
+      }
+      vec3 r = mix(rgb, m, fm);
+      r = mix(r, vec3(1.0, 0.95, 0.78), glow * 0.8);
+      o = vec4(r * c.a, c.a);
+    }`));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const U2 = {};
+  for (const n of ['uSrc', 'uLv', 'uTn', 'uWp']) U2[n] = gl.getUniformLocation(p, n);
+  const tex = gl.createTexture(), fbo = gl.createFramebuffer(), rb = gl.createRenderbuffer();
+  return {
+    prog: p, U: U2, tex, fbo,
+    size(w, h) {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, w, h);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, rb);
+    },
+  };
+})();
+// ---- ドット絵の表示（試作） ----------------------------------------------------
+// URL の ?pixel=マス数（画面の縦を何マスに分けるか）か、model.json の "pixel": { "rows", "colors", "dither", "palette" } を書いたときだけ使う（書かなければ、前と同じ）。
+// 全部をいったん別の描画先へ描いてから、マス目ごとに色を平均し、決めた色の候補（パレット）のどれかに置き換えて、ぼかさずに拡大して画面へ出す。
+// マス目は画面に固定なので、パーツを曲げても、ドットは正方形のまま（パーツの絵を先にドット化すると、曲げたときにドットも歪む）。
+//   colors: 色の候補の数（最初に描いたコマの色から選ぶ）。palette: 色の候補を直接 ["#rrggbb", …] で（pixel-art-lab で決めた色を使うとき）
+//   dither: 4×4 の規則的な網点の強さ（0 で網点なし）。URL では pixColors・pixDither・pixPal（16 進を , 区切り）
+//   操作パネルの「見た目（ドット絵）」でも切り替えられる（モデルごとにブラウザへ保存。URL の指定 > 保存した値 > model.json の順）
+// テレビ風の加工（同じ仕組みで、ドット絵と別に使える）: scan = 走査線の濃さ（0 で無し）、inter = インターレース（1 行おきに、前のコマを残す。
+//   動いたときだけ、横縞のギザギザが出る。止まっているときは、ちらつかない）、bleed = にじみ（色が横に流れる・明るい所が光る）、vig = 画面の端の暗さ。
+//   mask = ブラウン管の RGB の粒の濃さ、maskType = 'grille'（縦じま）か 'slot'（点。1 段おきに半分ずらす）。
+//   maskN = 画面の横幅に並ぶ RGB の組の数（粒の細かさ。0 = 自動 = 画面の 1 画素に 1 色。ドット絵のときは 1 マスに 1 組）。
+//   URL では tvScan・tvInter・tvBleed・tvVig・tvMask・tvMaskType・tvMaskN、model.json では "tv": { "scan", "inter", "bleed", "vig", "mask", "maskType", "maskN" }
+// ドットトゥーン向け: fps = 画面を書き換える回数（1 秒あたり。0 で毎コマ。動き・揺れの計算は毎コマ続ける）、vivid = 選んだ色を鮮やかにする量、
+//   keep = 前のコマと比べて、変化の小さいマスは書き換えない（ドットのちらつきをおさえる）、pal = 決まった色の組（'' = 画面から選ぶ・'green4' = 緑の 4 色）
+//   URL では pixFps・pixVivid・pixKeep・pixPalName
+// 光（簡易版のライティング）: 絵の形（不透明な所）を大きくぼかした物を「高さ」とみなし（ふちほど低い = 丸く盛り上がった形）、
+//   顔の形（マスクの R）のぼかしを足して、顔を少し高くする。その傾きから面の向きを出して、光を当てる。
+//   lit = 面の光の強さ（光の側を明るく・反対側を少し暗く）、rim = ふちの光（輪郭の、光の側が光る）、lightAng = 光の来る向き（度。0 = 右、90 = 上）、
+//   lightColor = 光の色、lightMove = 'fixed'（そのまま）・'spin'（ゆっくり回る）・'mouse'（マウスの方向から）。
+//   URL では liLit・liRim・liAng・liColor（16 進）・liMove、model.json では "light": { "lit", "rim", "angle", "color", "move" }
+const PIX_KEY = MODEL_NAME + '.pixel.v1';
+const PIX_SAVE = ['on', 'rows', 'colors', 'dither', 'vivid', 'keep', 'fps', 'pal', 'scan', 'inter', 'bleed', 'vig', 'mask', 'maskType', 'maskN', 'lit', 'rim', 'lightAng', 'lightColor', 'lightMove'];
+const PIX_FIXED = { green4: ['#0f380f', '#306230', '#8bac0f', '#9bbc0f'] };   // 決まった色の組
+const PIXS = (() => {   // ドット絵・テレビ風の表示の状態
+  const mp = model.pixel && typeof model.pixel === 'object' ? model.pixel : {};
+  const mt = model.tv && typeof model.tv === 'object' ? model.tv : {};
+  const ml = model.light && typeof model.light === 'object' ? model.light : {};
+  const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
+  const s = {
+    on: num(mp.rows, 0) >= 8, rows: num(mp.rows, 160), colors: num(mp.colors, 32), dither: num(mp.dither, 0.3),
+    vivid: num(mp.vivid, 0), keep: num(mp.keep, 0), fps: num(mp.fps, 0), pal: typeof mp.palName === 'string' ? mp.palName : '',
+    scan: num(mt.scan, 0), inter: !!mt.inter, bleed: num(mt.bleed, 0), vig: num(mt.vig, 0), mask: num(mt.mask, 0), maskType: mt.maskType === 'slot' ? 'slot' : 'grille', maskN: num(mt.maskN, 0),
+    lit: num(ml.lit, 0), rim: num(ml.rim, 0), lightAng: num(ml.angle, 45), lightColor: typeof ml.color === 'string' ? ml.color : '#ffe2b8', lightMove: typeof ml.move === 'string' ? ml.move : 'fixed',
+  };
+  s.def = Object.assign({}, s);
+  try { const v = JSON.parse(localStorage.getItem(PIX_KEY) || 'null'); if (v) for (const k of PIX_SAVE) if (typeof v[k] === typeof s[k]) s[k] = v[k]; } catch (e) { /* 保存が使えない環境では初期値 */ }
+  if (q.has('pixel')) { const r = +q.get('pixel'); s.on = r >= 8; if (s.on) s.rows = r; }
+  for (const [qk, k] of [['pixColors', 'colors'], ['pixDither', 'dither'], ['pixVivid', 'vivid'], ['pixKeep', 'keep'], ['pixFps', 'fps'], ['tvScan', 'scan'], ['tvBleed', 'bleed'], ['tvVig', 'vig'], ['tvMask', 'mask'], ['tvMaskN', 'maskN'], ['liLit', 'lit'], ['liRim', 'rim'], ['liAng', 'lightAng']]) if (q.has(qk)) s[k] = +q.get(qk);
+  if (q.has('liColor')) s.lightColor = '#' + q.get('liColor').replace(/^#/, '');
+  if (q.has('liMove')) s.lightMove = q.get('liMove');
+  if (q.has('tvMaskType')) s.maskType = q.get('tvMaskType') === 'slot' ? 'slot' : 'grille';
+  if (q.has('tvInter')) s.inter = q.get('tvInter') === '1';
+  if (q.has('pixPalName')) s.pal = q.get('pixPalName');
+  const cl = (v, lo, hi, d) => Math.max(lo, Math.min(hi, isFinite(v) ? v : d));
+  s.rows = Math.round(cl(s.rows, 40, 480, 160)); s.colors = Math.round(cl(s.colors, 2, 64, 32)); s.fps = Math.round(cl(s.fps, 0, 60, 0));
+  s.maskN = Math.round(cl(s.maskN, 0, 2000, 0));
+  s.lightAng = ((Math.round(cl(s.lightAng, -720, 720, 45)) % 360) + 360) % 360;
+  if (!/^#[0-9a-f]{6}$/i.test(s.lightColor)) s.lightColor = '#ffe2b8';
+  if (!['fixed', 'spin', 'mouse'].includes(s.lightMove)) s.lightMove = 'fixed';
+  for (const k of ['dither', 'vivid', 'keep', 'scan', 'bleed', 'vig', 'mask', 'lit', 'rim']) s[k] = cl(s[k], 0, 1, 0);
+  if (!PIX_FIXED[s.pal]) s.pal = '';
+  s.palIn = q.has('pixPal') ? q.get('pixPal').split(',') : Array.isArray(mp.palette) ? mp.palette : null;
+  return s;
+})();
+const savePix = () => { try { const o = {}; for (const k of PIX_SAVE) o[k] = PIXS[k]; localStorage.setItem(PIX_KEY, JSON.stringify(o)); } catch (e) { /* 保存できなくても動作は続ける */ } };
+const pixActive = () => PIXS.on || PIXS.scan > 0 || PIXS.inter || PIXS.bleed > 0 || PIXS.vig > 0 || PIXS.mask > 0 || PIXS.fps > 0 || PIXS.lit > 0 || PIXS.rim > 0;   // ドット絵か、テレビ風の加工か、光を使っている
+const PIX_PTR = { x: 0.5, y: 0.5 };   // 光の向きを「マウスの方向から」にするときの、マウスの位置（画面の割合。y は上が 1）
+addEventListener('pointermove', (e) => { PIX_PTR.x = e.clientX / Math.max(1, innerWidth); PIX_PTR.y = 1 - e.clientY / Math.max(1, innerHeight); });
+const PIX = (() => {
+  const sh = (type, src) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  const VS = `#version 300 es
+    void main(){ vec2 v = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(v * 2.0 - 1.0, 0.0, 1.0); }`;
+  const link = (fs, names) => {
+    const p = gl.createProgram();
+    gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const u = {}; for (const n of names) u[n] = gl.getUniformLocation(p, n);
+    return { p, u };
+  };
+  // 1 段目: 小さい描画先の 1 画素 = 画面の b×b 画素。平均して、色の候補に置き換える。
+  //   uKeep > 0 のときは、前のコマのマスの色が、まだ十分近ければ、前の色のまま（書き換えない）
+  const down = link(`#version 300 es
+    precision highp float; out vec4 o;
+    uniform sampler2D uSrc, uPrevS; uniform int uB; uniform int uN; uniform float uDith, uKeep;
+    uniform vec3 uLab[64]; uniform vec3 uRgb[64];
+    vec3 toLin(vec3 c){ return pow(max(c, 0.0), vec3(2.2)); }
+    vec3 lab(vec3 c){   // OKLab（見た目の色の近さで比べる）
+      c = toLin(c);
+      vec3 l = vec3(0.4122214708*c.r + 0.5363325363*c.g + 0.0514459929*c.b, 0.2119034982*c.r + 0.6806995451*c.g + 0.1073969566*c.b, 0.0883024619*c.r + 0.2817188376*c.g + 0.6299787005*c.b);
+      l = pow(l, vec3(1.0/3.0));
+      return vec3(0.2104542553*l.x + 0.7936177850*l.y - 0.0040720468*l.z, 1.9779984951*l.x - 2.4285922050*l.y + 0.4505937099*l.z, 0.0259040371*l.x + 0.7827717662*l.y - 0.8086757660*l.z);
+    }
+    const float BAYER[16] = float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);
+    void main(){
+      ivec2 c = ivec2(gl_FragCoord.xy), sz = textureSize(uSrc, 0);
+      vec4 s = vec4(0.0); float n = 0.0;
+      for (int y = 0; y < 32; y++) { if (y >= uB) break;
+        for (int x = 0; x < 32; x++) { if (x >= uB) break;
+          ivec2 p = c * uB + ivec2(x, y);
+          if (p.x < sz.x && p.y < sz.y) { s += texelFetch(uSrc, p, 0); n += 1.0; } } }
+      s /= max(n, 1.0);
+      if (s.a < 0.5) { o = vec4(0.0); return; }   // ドット絵は、ふちを半透明にしない
+      vec3 rgb = clamp(s.rgb / s.a, 0.0, 1.0);
+      if (uN > 0) {
+        float t = (BAYER[(c.y & 3) * 4 + (c.x & 3)] + 0.5) / 16.0 - 0.5;
+        vec3 L0 = lab(rgb), L = L0 + vec3(t * uDith * 0.12, 0.0, 0.0);
+        float best = 1e9; int bi = 0;
+        for (int i = 0; i < 64; i++) { if (i >= uN) break;
+          vec3 d = L - uLab[i]; float e = dot(d, d);
+          if (e < best) { best = e; bi = i; } }
+        rgb = uRgb[bi];
+        if (uKeep > 0.0) {
+          vec4 pv = texelFetch(uPrevS, c, 0);
+          if (pv.a > 0.5) {
+            float dPick = length(L0 - uLab[bi]), dPrev = 1e9;
+            for (int i = 0; i < 64; i++) { if (i >= uN) break;   // 前のマスの色（出した色）が、どの候補だったか
+              if (all(lessThan(abs(uRgb[i] - pv.rgb), vec3(0.003)))) { dPrev = length(L0 - uLab[i]); break; } }
+            if (dPrev < dPick + uKeep) rgb = pv.rgb;
+          }
+        }
+      }
+      o = vec4(rgb, 1.0);
+    }`, ['uSrc', 'uPrevS', 'uB', 'uN', 'uDith', 'uKeep', 'uLab', 'uRgb']);
+  // 2 段目: 小さい描画先を、ぼかさずに画面の大きさへ。uMode 0 = インターレース（今の行の組だけ新しいコマ、残りは前に出した絵）、
+  //   1 = にじみ・走査線・画面の端の暗さを付けて画面へ
+  const up = link(`#version 300 es
+    precision highp float; out vec4 o;
+    uniform sampler2D uSmall, uPrev; uniform int uB, uMode, uLine, uField; uniform float uScan, uBleed, uBpx, uVig, uMask, uMaskW; uniform int uSlot; uniform vec2 uRes;
+    vec4 at(ivec2 q){ ivec2 sz = textureSize(uSmall, 0); return texelFetch(uSmall, clamp(q / uB, ivec2(0), sz - 1), 0); }
+    void main(){
+      ivec2 q = ivec2(gl_FragCoord.xy);
+      int line = (int(gl_FragCoord.y) / uLine);
+      if (uMode == 0) { o = ((line & 1) == uField) ? at(q) : texelFetch(uPrev, q, 0); return; }
+      vec4 c = at(q);
+      if (uBleed > 0.0) {   // にじみ: 横にぼかした色を混ぜる（明るさは、もとの絵を多めに残す = 色だけが流れて見える）。明るい所は、少し光る
+        vec4 a = vec4(0.0); float ws = 0.0;
+        for (int i = -4; i <= 4; i++) { float w = exp(-float(i * i) / 6.0); a += at(q + ivec2(int(round(float(i) * uBpx)), 0)) * w; ws += w; }
+        a /= ws;
+        vec3 Y = vec3(0.299, 0.587, 0.114);
+        vec3 bled = a.rgb + vec3(dot(c.rgb, Y) - dot(a.rgb, Y)) * 0.7;
+        c = vec4(mix(c.rgb, bled, uBleed), mix(c.a, max(c.a, a.a), uBleed));
+        c.rgb += max(a.rgb - vec3(0.55), vec3(0.0)) * uBleed * 0.6;
+        c.rgb = min(c.rgb, vec3(c.a));
+      }
+      int band = max(1, (uLine * 2 + 2) / 5);   // 行の中の、暗い帯の高さ（行の約 4 割）
+      if (uScan > 0.0 && (int(gl_FragCoord.y) - line * uLine) < band) c.rgb *= 1.0 - uScan * 0.75;
+      if (uMask > 0.0) {   // ブラウン管の RGB の粒: 横に R・G・B の順に並んだ細い帯（1 本の幅 = uMaskW 画素）。その色以外を暗くして、明るさを足し戻す
+        float x = gl_FragCoord.x, y = gl_FragCoord.y, tri = uMaskW * 3.0;
+        float gap = 1.0;
+        if (uSlot == 1) {   // 点（スロットマスク）: 1 段おきに、半分ずらす。段の境目は、少し暗い
+          float row = floor(y / tri);
+          x += mod(row, 2.0) * tri * 0.5;
+          if (y - row * tri < max(1.0, uMaskW * 0.5)) gap = 0.55;
+        }
+        // 画素の左端から右端までに、R・G・B の帯が、それぞれどれだけ掛かっているか（幅が整数なら 0 か 1。半端な幅でも、帯の太さがばらつかない）
+        float x0 = floor(x), x1 = x0 + 1.0;   // この画素の左端と右端（点のときは、ずらした後の位置）
+        vec3 m;
+        for (int ch = 0; ch < 3; ch++) {
+          float o = float(ch) * uMaskW;
+          float i0 = floor(x0 / tri) * uMaskW + clamp(mod(x0, tri) - o, 0.0, uMaskW);
+          float i1 = floor(x1 / tri) * uMaskW + clamp(mod(x1, tri) - o, 0.0, uMaskW);
+          m[ch] = 0.45 + 0.55 * clamp(i1 - i0, 0.0, 1.0);
+        }
+        float mx = max(max(c.r, c.g), c.b), kb = mx > 0.0 ? min(1.6, c.a / mx) : 1.6;   // 明るさを足し戻す量は、どの色も上限で切れない所まで（切れると、色合いがずれる）
+        vec3 mc = c.rgb * m * gap * kb;
+        c.rgb = min(mix(c.rgb, mc, uMask), vec3(c.a));
+      }
+      if (uVig > 0.0) {   // 画面の端の暗さ（角ほど暗い）
+        vec2 d = gl_FragCoord.xy / uRes - 0.5;
+        c.rgb *= 1.0 - uVig * 0.85 * smoothstep(0.08, 0.5, dot(d, d));
+      }
+      o = c;
+    }`, ['uSmall', 'uPrev', 'uB', 'uMode', 'uLine', 'uField', 'uScan', 'uBleed', 'uBpx', 'uVig', 'uMask', 'uMaskW', 'uSlot', 'uRes']);
+  const hTex = [gl.createTexture(), gl.createTexture()], hFbo = [gl.createFramebuffer(), gl.createFramebuffer()];   // インターレース用（前に出した絵）
+  // 光: 1/8 の大きさで、形（不透明さ）と顔の形を平均して（aMode 0）、横・縦にぼかす（1・2）。それを高さとみなして、光を当てる（light）
+  const LDS = 8;
+  const blurP = link(`#version 300 es
+    precision highp float; out vec4 o;
+    uniform sampler2D uSrc, uMask; uniform int uMode, uR; uniform vec2 uFull;
+    void main(){
+      ivec2 c = ivec2(gl_FragCoord.xy);
+      if (uMode == 0) {   // 8×8 画素の平均（R = 不透明さ、G = 顔の形）
+        ivec2 sz = textureSize(uSrc, 0); vec2 a = vec2(0.0); float n = 0.0;
+        for (int y = 0; y < ${LDS}; y++) for (int x = 0; x < ${LDS}; x++) {
+          ivec2 p = c * ${LDS} + ivec2(x, y);
+          if (p.x < sz.x && p.y < sz.y) { a += vec2(texelFetch(uSrc, p, 0).a, texelFetch(uMask, p, 0).r); n += 1.0; } }
+        o = vec4(a / max(n, 1.0), 0.0, 1.0); return;
+      }
+      ivec2 sz = textureSize(uSrc, 0), dir = uMode == 1 ? ivec2(1, 0) : ivec2(0, 1);
+      vec2 a = vec2(0.0); float ws = 0.0, sg = max(1.0, float(uR) / 2.0);
+      for (int i = -24; i <= 24; i++) { if (abs(i) > uR) continue;
+        float w = exp(-float(i * i) / (2.0 * sg * sg));
+        a += texelFetch(uSrc, clamp(c + dir * i, ivec2(0), sz - 1), 0).rg * w; ws += w; }
+      o = vec4(a / ws, 0.0, 1.0);
+    }`, ['uSrc', 'uMask', 'uMode', 'uR', 'uFull']);
+  const lightP = link(`#version 300 es
+    precision highp float; out vec4 o;
+    uniform sampler2D uSrc, uH; uniform vec3 uL, uCol; uniform float uLit, uRim, uK; uniform vec2 uHs;
+    vec2 hAt(vec2 uv){ vec2 t = texture(uH, uv).rg; return vec2(t.r, t.r + t.g * 0.4); }   // 高さ: x = 形のぼかしだけ（ふちの光用）、y = 顔の形のぼかしを足した物（面の光用。顔を少し高く）
+    void main(){
+      ivec2 q = ivec2(gl_FragCoord.xy);
+      vec4 c = texelFetch(uSrc, q, 0);
+      if (c.a < 0.004) { o = c; return; }
+      vec2 uv = gl_FragCoord.xy / vec2(textureSize(uSrc, 0)), d = 1.0 / uHs;
+      vec2 hx = hAt(uv + vec2(d.x, 0.0)) - hAt(uv - vec2(d.x, 0.0)), hy = hAt(uv + vec2(0.0, d.y)) - hAt(uv - vec2(0.0, d.y));
+      // uK: ぼかしの幅に合わせた傾きの強さ（ふちで、面が横を向くように）。ふちの光は、外側の輪郭だけで決める（顔の形の境目 = あごの下の首まで、輪郭とみなすと、そこが白く飛んだ）
+      vec3 Na = normalize(vec3(-hx.x * uK, -hy.x * uK, 1.0)), N = normalize(vec3(-hx.y * uK, -hy.y * uK, 1.0));
+      float sh = dot(N, uL);   // 光の側ほど 1、反対側ほど -1
+      vec3 rgb = c.rgb;
+      rgb *= 1.0 + uLit * clamp(sh - 0.35, -1.0, 1.0) * 0.55;            // 面の光: 光の側を明るく、反対側を少し暗く
+      rgb += uLit * max(sh - 0.2, 0.0) * uCol * c.rgb * 0.45;          // 光の色を、明るい側に乗せる
+      vec2 nxy = Na.xy; float side = length(nxy) > 1e-4 ? max(dot(normalize(nxy), normalize(uL.xy)), 0.0) : 0.0;
+      float rim = pow(clamp((1.0 - Na.z) * 1.6, 0.0, 1.0), 1.3) * side * side;          // ふちの光: 輪郭の近く（面が横を向いている所）の、光の側
+      rgb += uRim * rim * uCol * 1.6 * c.a;
+      o = vec4(min(rgb, vec3(c.a)), c.a);
+    }`, ['uSrc', 'uH', 'uL', 'uCol', 'uLit', 'uRim', 'uK', 'uHs']);
+  const aTex = [gl.createTexture(), gl.createTexture()], aFbo = [gl.createFramebuffer(), gl.createFramebuffer()];
+  const lTex = gl.createTexture(), lFbo = gl.createFramebuffer();
+  const linearTarget = (t, f, w, h) => {
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  };
+  let spin0 = performance.now();
+  const lightAngle = () => {   // 今の光の向き（度）
+    if (PIXS.lightMove === 'spin') return PIXS.lightAng + ((performance.now() - spin0) / 1000) * 24;   // 1 秒に 24°（15 秒で 1 周）
+    if (PIXS.lightMove === 'mouse') return Math.atan2(PIX_PTR.y - 0.5, (PIX_PTR.x - 0.5) * (view.width / Math.max(1, view.height))) * 180 / Math.PI;
+    return PIXS.lightAng;
+  };
+  function lightPass() {   // tex（描いた絵）に光を当てて、lTex へ
+    const hw = st.aw, hh = st.ah;
+    gl.useProgram(blurP.p);
+    gl.blendFunc(gl.ONE, gl.ZERO);
+    gl.bindVertexArray(null);
+    gl.viewport(0, 0, hw, hh);
+    gl.uniform1i(blurP.u.uSrc, 0); gl.uniform1i(blurP.u.uMask, 1);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, aFbo[0]);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, maskTex);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(blurP.u.uMode, 0); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const r = Math.max(2, Math.min(24, Math.round(hh * 0.045)));   // ぼかしの幅: 画面の高さの約 4.5%（ふちから、どのくらいの所まで丸く盛り上がるか）
+    gl.uniform1i(blurP.u.uR, r);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, aFbo[1]); gl.bindTexture(gl.TEXTURE_2D, aTex[0]); gl.uniform1i(blurP.u.uMode, 1); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, aFbo[0]); gl.bindTexture(gl.TEXTURE_2D, aTex[1]); gl.uniform1i(blurP.u.uMode, 2); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.useProgram(lightP.p);
+    gl.viewport(0, 0, view.width, view.height);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, lFbo);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, aTex[0]);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(lightP.u.uSrc, 0); gl.uniform1i(lightP.u.uH, 1);
+    const a = lightAngle() * Math.PI / 180, el = 0.55, L = [Math.cos(a), Math.sin(a), el], ln = Math.hypot(...L);
+    gl.uniform3f(lightP.u.uL, L[0] / ln, L[1] / ln, L[2] / ln);
+    const col = [1, 3, 5].map((k) => parseInt(PIXS.lightColor.slice(k, k + 2), 16) / 255);
+    gl.uniform3f(lightP.u.uCol, col[0], col[1], col[2]);
+    gl.uniform1f(lightP.u.uLit, PIXS.lit); gl.uniform1f(lightP.u.uRim, PIXS.rim); gl.uniform1f(lightP.u.uK, r * 0.9); gl.uniform2f(lightP.u.uHs, hw, hh);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0);
+  }
+  const tex = gl.createTexture(), fbo = gl.createFramebuffer(), rb = gl.createRenderbuffer();
+  const sTex = [gl.createTexture(), gl.createTexture()], sFbo = [gl.createFramebuffer(), gl.createFramebuffer()];   // ドット（今のコマ・前のコマを交互に）
+  const nearest = () => { for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); };
+  const target = (t, f, w, h) => {
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); nearest();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  };
+  const st = { aw: 1, ah: 1, b: 1, sw: 1, sh: 1, pal: null, key: '', hkey: '', hi: 0, si: 0, field: 0, last: -1e9, held: 0, fin: null, finB: 1, line: 2 };
+  // 色の候補を作る: 最初に描いたコマ（小さい描画先）の色を、メディアンカットで分けてから、k 平均で整える（OKLab）
+  const srgbLin = (v) => Math.pow(Math.max(v, 0), 2.2);
+  const toLab = (r, g, b) => {
+    r = srgbLin(r); g = srgbLin(g); b = srgbLin(b);
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
+  };
+  const fromLab = (L, A, B) => {
+    const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3, m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3, s = (L - 0.0894841775 * A - 1.2914855480 * B) ** 3;
+    return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s]
+      .map((v) => Math.pow(Math.min(1, Math.max(0, v)), 1 / 2.2));
+  };
+  function makePalette(px, nColorsIn = PIXS.colors, vivid = PIXS.vivid) {
+    const cols = [];
+    for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 127) cols.push([px[i] / 255, px[i + 1] / 255, px[i + 2] / 255]);
+    if (!cols.length) return null;
+    const pts = cols.map((c) => ({ rgb: c, lab: toLab(...c) }));
+    // 数の多い色はメディアンカットで、少ないけれど目立つ色（金具・頬の赤み）は、あとで「いちばん遠い色」を足して拾う
+    const nColors = nColorsIn, nAccent = Math.floor(nColors / 4), nMain = nColors - nAccent;
+    let boxes = [pts];
+    while (boxes.length < nMain) {
+      let bi = -1, bd = 0, ax = 0;
+      boxes.forEach((bx, i) => {
+        if (bx.length < 2) return;
+        for (let a = 0; a < 3; a++) {
+          let lo = 1e9, hi = -1e9; for (const p of bx) { lo = Math.min(lo, p.lab[a]); hi = Math.max(hi, p.lab[a]); }
+          const d = (hi - lo) * Math.sqrt(bx.length);
+          if (d > bd) { bd = d; bi = i; ax = a; }
+        }
+      });
+      if (bi < 0) break;
+      const bx = boxes[bi].sort((p, r) => p.lab[ax] - r.lab[ax]), h = bx.length >> 1;
+      boxes.splice(bi, 1, bx.slice(0, h), bx.slice(h));
+    }
+    let cen = boxes.map((bx) => { const s = [0, 0, 0, 0, 0, 0]; for (const p of bx) for (let a = 0; a < 3; a++) { s[a] += p.lab[a]; s[a + 3] += p.rgb[a]; } return s.map((v) => v / bx.length); });
+    // 目立つ色: 色を粗い升に分け、3 画素以上ある升のうち、今の候補からいちばん遠い升の平均を、候補に足す（1 画素だけの混ざった色は拾わない）
+    const bins = new Map();
+    for (const p of pts) {
+      const k = p.lab.map((v) => Math.round(v / 0.03)).join(',');
+      let b = bins.get(k); if (!b) bins.set(k, (b = [0, 0, 0, 0, 0, 0, 0]));
+      for (let a = 0; a < 3; a++) { b[a] += p.lab[a]; b[a + 3] += p.rgb[a]; } b[6]++;
+    }
+    const cands = [...bins.values()].filter((b) => b[6] >= 3).map((b) => b.slice(0, 6).map((v) => v / b[6]));
+    const dist = (c) => Math.min(...cen.map((e) => (c[0] - e[0]) ** 2 + (c[1] - e[1]) ** 2 + (c[2] - e[2]) ** 2));
+    for (let i = 0; i < nAccent && cands.length; i++) {
+      let bi = -1, bd = 0.0004;   // これより近い色しか残っていなければ、足さない
+      cands.forEach((c, j) => { const d = dist(c); if (d > bd) { bd = d; bi = j; } });
+      if (bi < 0) break;
+      cen.push(cands.splice(bi, 1)[0]);
+    }
+    for (let it = 0; it < 6; it++) {
+      const acc = cen.map(() => [0, 0, 0, 0, 0, 0, 0]);
+      for (const p of pts) {
+        let bi = 0, be = 1e9;
+        cen.forEach((c, i) => { const e = (p.lab[0] - c[0]) ** 2 + (p.lab[1] - c[1]) ** 2 + (p.lab[2] - c[2]) ** 2; if (e < be) { be = e; bi = i; } });
+        const a = acc[bi]; for (let k = 0; k < 3; k++) { a[k] += p.lab[k]; a[k + 3] += p.rgb[k]; } a[6]++;
+      }
+      cen = cen.map((c, i) => (acc[i][6] ? acc[i].slice(0, 6).map((v) => v / acc[i][6]) : c));
+    }
+    // 鮮やかにする: どの色に置き換えるかは、もとの色で決め、出す色だけ、彩度を上げる（明るさは変えない）
+    const vv = 1 + vivid * 0.7;
+    return cen.map((c) => ({ lab: c.slice(0, 3), rgb: vivid > 0 ? fromLab(c[0], c[1] * vv, c[2] * vv) : c.slice(3, 6) }));
+  }
+  function setPalette(list) {
+    const lab = new Float32Array(64 * 3), rgb = new Float32Array(64 * 3);
+    list.forEach((c, i) => { lab.set(c.lab, i * 3); rgb.set(c.rgb, i * 3); });
+    st.pal = { n: list.length, lab, rgb, hex: list.map((c) => '#' + c.rgb.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')) };
+    window.AVATAR_PIXEL_PALETTE = st.pal.hex;   // 確かめ用（コンソールで、選ばれた色が見られる）
+  }
+  const hexList = (arr) => arr.map((h) => String(h).trim().replace(/^#/, '')).filter((h) => /^[0-9a-f]{6}$/i.test(h)).slice(0, 64)
+    .map((h) => { const rgb = [0, 2, 4].map((k) => parseInt(h.slice(k, k + 2), 16) / 255); return { rgb, lab: toLab(...rgb) }; });
+  // 決まった色（URL・model.json の palette、なければパネルで選んだ色の組）があれば、それを使う。なければ、次のコマの色から選ぶ
+  function repick() {
+    const fixed = PIXS.palIn ? hexList(PIXS.palIn) : PIX_FIXED[PIXS.pal] ? hexList(PIX_FIXED[PIXS.pal]) : null;
+    if (fixed && fixed.length >= 2) {
+      if (PIX_FIXED[PIXS.pal] && !PIXS.palIn) {   // 決まった色の組は、明るさの順に並べて、絵の明るさの順に当てる（緑の 4 色を、肌の色の近さで選ぶと、全部が同じ色になる）
+        fixed.sort((a, b) => a.lab[0] - b.lab[0]);
+        st.ramp = fixed;
+        st.pal = null;
+        return;
+      }
+      st.ramp = null; setPalette(fixed);
+    } else { st.ramp = null; st.pal = null; }
+  }
+  repick();
+  // 明るさの順の色の組: 同じ数の色を、画面の色から選んでから（どこを同じ色にするかは、色の違いで決まる）、明るさの順に、組の色へ置き換える
+  function rampPalette(px) {
+    const auto = makePalette(px, st.ramp.length, 0);
+    if (!auto) return null;
+    auto.sort((a, b) => a.lab[0] - b.lab[0]);
+    return auto.map((c, i) => ({ lab: c.lab, rgb: st.ramp[Math.min(i, st.ramp.length - 1)].rgb }));
+  }
+  function present() {   // 今の絵（st.fin）に、にじみ・走査線・画面の端の暗さを付けて、画面へ
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, view.width, view.height);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(up.p);
+    gl.blendFunc(gl.ONE, gl.ZERO);
+    gl.bindVertexArray(null);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, st.fin);
+    gl.uniform1i(up.u.uSmall, 0); gl.uniform1i(up.u.uPrev, 1);
+    gl.uniform1i(up.u.uMode, 1); gl.uniform1i(up.u.uB, st.finB); gl.uniform1i(up.u.uLine, st.line);
+    gl.uniform1f(up.u.uScan, PIXS.scan); gl.uniform1f(up.u.uBleed, PIXS.bleed); gl.uniform1f(up.u.uVig, PIXS.vig);
+    // RGB の粒の 1 本の幅: ドット絵のときは 1 マスに R・G・B が 1 組（3 画素未満なら 1 画素）、そうでなければ、画面の 1 画素（高解像度の画面では、その倍率）
+    const dpr = Math.max(1, Math.round(view.width / Math.max(1, innerWidth)));
+    gl.uniform1f(up.u.uMask, PIXS.mask); gl.uniform1i(up.u.uSlot, PIXS.maskType === 'slot' ? 1 : 0);
+    // 粒の細かさを決めてあれば、画面の横幅に、その数の組が並ぶ幅（1 画素より細くはしない）。決めていなければ、整数の幅
+    gl.uniform1f(up.u.uMaskW, PIXS.maskN > 0 ? Math.max(1, view.width / (PIXS.maskN * 3)) : PIXS.on ? Math.max(1, Math.round(st.b / 3)) : dpr);
+    gl.uniform1f(up.u.uBpx, Math.max(1, PIXS.on ? st.b * 0.5 : view.height / 540)); gl.uniform2f(up.u.uRes, view.width, view.height);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, maskTex); gl.activeTexture(gl.TEXTURE0);   // 本描画は、TEXTURE1 にマスクがある前提
+    gl.useProgram(prog);
+    setBlend(false);
+  }
+  return {
+    fbo, repick,
+    // 描画先を、画面の大きさ・マスの細かさに合わせる（使っているときだけ作る。大きさが変わったときだけ作り直す）
+    ensure() {
+      const w = view.width, h = view.height, key = w + 'x' + h + 'x' + (PIXS.on ? PIXS.rows : 0);
+      if (PIXS.inter && st.hkey !== w + 'x' + h) {
+        st.hkey = w + 'x' + h;
+        for (let i = 0; i < 2; i++) target(hTex[i], hFbo[i], w, h);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      }
+      if (st.key === key) return;
+      st.key = key; st.last = -1e9; st.fin = null;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); nearest();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, w, h);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, rb);
+      st.b = PIXS.on ? Math.max(1, Math.min(32, Math.round(h / PIXS.rows))) : 1;
+      st.sw = Math.ceil(w / st.b); st.sh = Math.ceil(h / st.b);
+      for (let i = 0; i < 2; i++) target(sTex[i], sFbo[i], st.sw, st.sh);
+      st.aw = Math.ceil(w / LDS); st.ah = Math.ceil(h / LDS);   // 光の高さ用（1/8 の大きさ）と、光を当てた絵
+      for (let i = 0; i < 2; i++) linearTarget(aTex[i], aFbo[i], st.aw, st.ah);
+      target(lTex, lFbo, w, h);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    },
+    // コマ落とし: 書き換える時刻でなければ、前に出した絵を出し直して true（本描画をしない）。書き換えなかった時間は、次に描くときに足す
+    hold(dt) {
+      if (!(PIXS.fps > 0) || !st.fin) { st.last = performance.now(); return false; }
+      const now = performance.now(), per = 1000 / PIXS.fps;
+      if (now - st.last < per - 2) { st.held += dt; present(); return true; }
+      st.last = now - Math.min(per, (now - st.last) % per);
+      return false;
+    },
+    takeHeld() { const t = st.held; st.held = 0; return t; },
+    // fbo に描いた絵を、ドット絵・テレビ風にして画面へ出す
+    pass() {
+      let full = tex;   // 描いた絵（光を当てるときは、当てたあとの絵）
+      const run = (quant) => {
+        const nx = 1 - st.si;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, sFbo[nx]);
+        gl.viewport(0, 0, st.sw, st.sh);
+        gl.useProgram(down.p);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, sTex[st.si]);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, full);
+        gl.uniform1i(down.u.uSrc, 0); gl.uniform1i(down.u.uPrevS, 1); gl.uniform1i(down.u.uB, st.b);
+        const p = quant ? st.pal : null;
+        gl.uniform1i(down.u.uN, p ? p.n : 0); gl.uniform1f(down.u.uDith, PIXS.dither); gl.uniform1f(down.u.uKeep, PIXS.keep * 0.08);
+        if (p) { gl.uniform3fv(down.u.uLab, p.lab); gl.uniform3fv(down.u.uRgb, p.rgb); }
+        gl.blendFunc(gl.ONE, gl.ZERO);
+        gl.bindVertexArray(null);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        return nx;
+      };
+      if (PIXS.lit > 0 || PIXS.rim > 0) { lightPass(); full = lTex; }   // 光を、先に当てる（色の候補も、光を当てた絵から選ぶ。前の絵から選ぶと、光の当たった肌が、合わない色に置き換わった）
+      if (PIXS.on && !st.pal) {   // 色の候補が無ければ、今のコマの色から作る
+        const nx = run(false);
+        const px = new Uint8Array(st.sw * st.sh * 4);
+        gl.readPixels(0, 0, st.sw, st.sh, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        const list = st.ramp ? rampPalette(px) : makePalette(px);
+        if (list) setPalette(list);
+        void nx;
+      }
+      if (PIXS.on) st.si = run(true);
+      const src = PIXS.on ? sTex[st.si] : full;   // ドット絵にしないときは、描いた絵をそのまま
+      // 走査線・インターレースの 1 行の高さ（画面の画素）: ドット絵のときは 1 マス。
+      // RGB の粒の細かさを決めてあるときは、RGB の 1 組の幅の約 1.9 倍（家庭用のテレビに、ゲーム機の 240 本の映像を映したときの釣り合い。粒を大きくすると、走査線も太くなる）。
+      // どちらでもなければ、画面の縦を約 270 行に分けた高さ
+      st.line = PIXS.on ? st.b
+        : PIXS.mask > 0 && PIXS.maskN > 0 ? Math.max(2, Math.round(1.875 * Math.max(3, view.width / PIXS.maskN)))
+        : Math.max(2, Math.round(view.height / 270));
+      st.fin = src; st.finB = st.b;
+      if (PIXS.inter) {   // 前に出した絵（hTex[hi]）の、1 行おきを、今のコマで書き換えて、hTex[1 - hi] へ
+        const nx = 1 - st.hi;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, hFbo[nx]);
+        gl.viewport(0, 0, view.width, view.height);
+        gl.useProgram(up.p);
+        gl.blendFunc(gl.ONE, gl.ZERO);
+        gl.bindVertexArray(null);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, hTex[st.hi]);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src);
+        gl.uniform1i(up.u.uSmall, 0); gl.uniform1i(up.u.uPrev, 1);
+        gl.uniform1i(up.u.uMode, 0); gl.uniform1i(up.u.uB, st.b); gl.uniform1i(up.u.uLine, st.line); gl.uniform1i(up.u.uField, st.field);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
+        st.hi = nx; st.field ^= 1; st.fin = hTex[nx]; st.finB = 1;
+      }
+      present();
+    },
+  };
+})();
+let drawTarget = null;   // 本描画の描画先（null = 画面。漫画の加工のときは POST.fbo。ドット絵の表示のときは PIX.fbo）
 
 // ---- マスク用の描画先 ------------------------------------------------------
 const maskTex = gl.createTexture();
@@ -2087,6 +2713,7 @@ function resize() {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.bindFramebuffer(gl.FRAMEBUFFER, layerFbo);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, layerTex, 0);
+  if (POST) POST.size(w, h);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 }
 addEventListener('resize', resize);
@@ -2100,6 +2727,15 @@ function drawRaw(mesh, tex, alpha) {
   gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.bindVertexArray(mesh.vao);
   gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+}
+// レンズ（model.json のレイヤーの lens。書かなければ使わない = 前と同じ）: レイヤーの絵の形の中に、白い地・斜めの光の筋・一瞬白く光るのを、顔の向きで変えて描く。
+//   { base: 地の白さ, baseYaw: 横を向いたときに足す白さ（向きの sin に掛ける）, streak: 光の筋の強さ, move: [左右 1°あたり, 上下 1°あたり]（光の筋が動く量。レンズの幅の割合）,
+//     flash: { at: [左右°, 上下°], width: 広がり°, power: 強さ }（その向きを通るとき、レンズが一瞬白く光る） }
+function lensUniform(ls) {
+  const yd = Math.asin(pose.sinY) / DEG, pd = Math.asin(pose.sinP) / DEG, mv = ls.move || [0.012, 0.008], fl = ls.flash;
+  let w = 0;
+  if (fl) { const dy = yd - fl.at[0], dp = pd - fl.at[1], s = fl.width || 4; w = (fl.power || 0.8) * Math.exp(-(dy * dy + dp * dp) / (2 * s * s)); }
+  gl.uniform4f(U.uLens, (ls.base || 0) + (ls.baseYaw || 0) * Math.abs(pose.sinY), mv[0] * yd + mv[1] * pd, ls.streak || 0, w);
 }
 function setBlend(multiply) {
   gl.uniform1i(U.uMode, multiply ? 1 : 0);
@@ -2155,6 +2791,83 @@ let showHair = q.get('hair') !== '0';   // 髪を描くか（既定は描く。?
 { // 古い index.html がブラウザに残っているとチェックボックスが無いので、無くても止まらないようにする
   const box = $('#hair');
   if (box) { box.checked = showHair; box.addEventListener('change', (e) => { showHair = e.target.checked; }); }
+}
+// 着替え（model.json の outfits。書かなければ、無し = 前と同じ）: [{"id": 衣装の名前, "label": 画面での名前, "hide": [その衣装のとき隠すレイヤー名]}]。
+// レイヤーの outfit が衣装の名前のものは、その衣装のときだけ描く。outfitHat のものは、衣装の帽子（「帽子をかぶる」を外すと描かない）。
+// 選んだ衣装はブラウザに覚える（モデルごと）。URL の ?outfit=名前・?hat=0 が優先（OBS の URL・撮影用）
+const OUTFITS = Array.isArray(model.outfits) ? model.outfits.filter((o) => o && o.id) : [];
+const OUTFIT_KEY = MODEL_NAME + '.outfit.v1';
+const outfitSt = { id: '', hat: true };
+if (OUTFITS.length) {
+  try { const v = JSON.parse(localStorage.getItem(OUTFIT_KEY) || 'null'); if (v) { outfitSt.id = typeof v.id === 'string' ? v.id : ''; outfitSt.hat = v.hat !== false; } } catch (e) { /* 保存が使えない環境では、いつもの服 */ }
+  if (q.has('outfit')) outfitSt.id = q.get('outfit');
+  if (q.has('hat')) outfitSt.hat = q.get('hat') !== '0';
+  if (outfitSt.id && !OUTFITS.some((o) => o.id === outfitSt.id)) outfitSt.id = '';
+}
+const hideOf = (st) => { const o = OUTFITS.find((x) => x.id === st.id); return new Set(o && Array.isArray(o.hide) ? o.hide : []); };
+let outfitHide = new Set();
+const outfitApply = () => { outfitHide = hideOf(outfitSt); };
+outfitApply();
+// そのレイヤーを、その衣装（省略で、今の衣装）で隠すか
+const offIn = (L, st, hide) => (L.outfit ? (L.outfit !== st.id || (L.outfitHat && !st.hat)) : hide.has(L.name));
+const outfitOff = (L) => offIn(L, outfitSt, outfitHide);
+// その衣装の、絵全体の加工（"filter": "manga" = 白黒の漫画風。POST が作れたときだけ）
+const filterOf = (st) => { const o = OUTFITS.find((x) => x.id === st.id); return POST && o && o.filter === 'manga' ? o : null; };
+// 着替えの演出（model.json の outfitFx。書かなければ、ワイプとキラキラ = 衣装のあるモデルだけ。false で、すぐ切り替える）:
+// 下から上へ、前の衣装が消え、次の衣装が出る（同時のワイプ）。境目は光り、キラキラが出る。境目は、絵の中の高さで決めるので、動いている途中でも、体に付いていく。
+// { "dur": 秒（省略で、変わる範囲の高さから 0.7〜1.8 秒）, "rate": 1 秒あたりのキラキラの数（省略 110） }
+const FX = model.outfitFx === false ? null : Object.assign({ rate: 110 }, typeof model.outfitFx === 'object' ? model.outfitFx : {});
+let outfitTr = null;
+const partOf = new Map();   // レイヤー → 部品（キラキラ・着替えの範囲に使う。部品ができたあとで埋める）   // 着替えの途中: { t, dur, y0, y1, line, appear: Set, vanish: Set, layers: [] }
+const sparks = [];
+function outfitStart(prev) {
+  if (!FX) return;
+  if (!partOf.size) for (const p of parts) partOf.set(p.L, p);
+  const ph = hideOf(prev), appear = new Set(), vanish = new Set(), ch = [];
+  for (const L of LAYERS) {
+    if (!L.outfit && !ph.has(L.name) && !outfitHide.has(L.name)) continue;
+    const o = !offIn(L, prev, ph), n = !offIn(L, outfitSt, outfitHide);
+    if (o && !n) { vanish.add(L.name); ch.push(L); } else if (!o && n) { appear.add(L.name); ch.push(L); }
+  }
+  let vis = ch.filter((L) => !L.hairCut);   // 髪よけ（見えない）は、境目の動く範囲・キラキラを出す所に入れない
+  const f0 = filterOf(prev), f1 = filterOf(outfitSt), fx = f0 !== f1 ? (f1 ? 1 : 2) : 0;   // 絵全体の加工が変わるとき: 1 加工を始める・2 やめる
+  if (fx && !vis.length) vis = LAYERS.filter((L) => partOf.has(L) && !L.hidden && !L.hairCut && !L.path.startsWith('表情差分') && !offIn(L, outfitSt, outfitHide));
+  if (!vis.length) return;
+  const y0 = Math.max(...vis.map((L) => L.y + L.h)) + 10, y1 = Math.min(...vis.map((L) => L.y)) - 10;
+  const dur = typeof FX.dur === 'number' ? FX.dur : clamp((y0 - y1) / 1700, 0.7, 1.8);
+  outfitTr = { t: 0, dur, y0, y1, line: y0, appear, vanish, layers: vis, fx, fo: fx === 2 ? f0 : f1 };
+}
+// 着替える（画面の「衣装」・「帽子をかぶる」と、キーの O・B から）。mut で outfitSt を変える。変わったときだけ、演出を始めて、覚える
+let outfitSync = () => {};
+function outfitChange(mut) {
+  const prev = Object.assign({}, outfitSt);
+  mut();
+  if (prev.id === outfitSt.id && prev.hat === outfitSt.hat) return;
+  outfitApply(); outfitStart(prev); outfitSync();
+  try { localStorage.setItem(OUTFIT_KEY, JSON.stringify(outfitSt)); } catch (e) { /* 保存できなくても動作は続ける */ }
+}
+const outfitHasHat = (id) => LAYERS.some((L) => L.outfit === id && L.outfitHat);
+if (OUTFITS.length) { // 画面の「衣装」（衣装のあるモデルだけ出す）
+  const host = document.querySelector('.sec.main[data-sec="prefs"]');
+  if (host) {
+    const row = document.createElement('div'); row.className = 'row'; row.id = 'outfitrow'; row.style.margin = '6px 0 10px';
+    const lb = document.createElement('span'); lb.textContent = '衣装 ';
+    const sel = document.createElement('select'); sel.id = 'outfit';
+    for (const [id, label] of [['', 'いつもの']].concat(OUTFITS.map((o) => [o.id, o.label || o.id]))) { const op = document.createElement('option'); op.value = id; op.textContent = label; sel.appendChild(op); }
+    const hl = document.createElement('label'); hl.className = 'chk'; hl.style.marginLeft = '12px';
+    const hb = document.createElement('input'); hb.type = 'checkbox'; hb.id = 'outfithat';
+    hl.appendChild(hb); hl.appendChild(document.createTextNode(' 帽子をかぶる'));
+    const sync = () => { sel.value = outfitSt.id; hb.checked = outfitSt.hat; hl.hidden = !outfitHasHat(outfitSt.id); };
+    sel.addEventListener('change', () => outfitChange(() => { outfitSt.id = sel.value; }));
+    hb.addEventListener('change', () => outfitChange(() => { outfitSt.hat = hb.checked; }));
+    sel.title = 'O キーでも切り替え'; hl.title = 'B キーでも切り替え';
+    row.append(lb, sel, hl); host.parentNode.insertBefore(row, host); outfitSync = sync; sync();
+  }
+}
+// 確認用: ?outfitFxAt=0〜1 で、着替えの途中（いつもの服 → URL の outfit。?outfitFrom= で、前の衣装）を、その進み具合で止めて表示する（撮影用）
+if (OUTFITS.length && q.has('outfitFxAt') && FX) {
+  outfitStart({ id: q.get('outfitFrom') || '', hat: true });
+  if (outfitTr) { outfitTr.hold = true; outfitTr.t = clamp(+q.get('outfitFxAt'), 0, 1) * outfitTr.dur; }
 }
 let skipDraw = false;  // 確認用の早送り中は、計算だけして描かない
 
@@ -2244,6 +2957,8 @@ function render(time, dt) {
   if (keyMouth) { mouth.group.update(); keyMouthStep(dt); keyMouth.update(); }   // キーの形の口（式の口は、作らない）
   else mouth.update();
 
+  // コマ落とし（ドット絵の fps）: 書き換える時刻でなければ、前に出した絵のまま（動き・揺れの計算は、上で毎コマ続けている）
+  if (pixActive()) { PIX.ensure(); if (PIX.hold(dt)) return; dt += PIX.takeHeld(); }
   // --- マスク（顔=R、右の白目=G、左の白目=B、口の中=A）---
   const aspect = view.width / view.height;
   gl.viewport(0, 0, view.width, view.height);
@@ -2265,7 +2980,29 @@ function render(time, dt) {
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, maskTex);
 
   // --- 本描画 ---
-  gl.clear(gl.COLOR_BUFFER_BIT);
+  // 着替えの途中: 境目の高さを進める
+  if (outfitTr) {
+    if (!outfitTr.hold) outfitTr.t += dt;
+    const u = clamp(outfitTr.t / outfitTr.dur, 0, 1), e = u * u * (3 - 2 * u);
+    outfitTr.line = lerp(outfitTr.y0, outfitTr.y1, e);
+    if (u >= 1) outfitTr = null;
+  }
+  // ワイプの向き（0 なし・1 線より下を出す = 次の衣装・2 線より上を出す = 前の衣装）
+  const wipeOf = (L) => (!outfitTr ? 0 : outfitTr.appear.has(L.name) ? 1 : outfitTr.vanish.has(L.name) ? 2 : 0);
+  // 漫画の加工: 今の衣装か、着替えの途中で加工が変わるときは、別の描画先へ描いてから、加工して画面へ出す
+  const fo = POST ? (outfitTr && outfitTr.fx ? outfitTr.fo : filterOf(outfitSt)) : null;
+  drawTarget = fo && !skipDraw ? POST.fbo : pixActive() ? PIX.fbo : null;
+  if (drawTarget) gl.bindFramebuffer(gl.FRAMEBUFFER, drawTarget);
+  // 帽子の髪よけ: 今の衣装で出ている物の形を、ステンシルに書く。髪のレイヤーは、その外だけに描く
+  const cuts = hairCuts.filter((p) => showHair && (!(OUTFITS.length && outfitOff(p.L)) || wipeOf(p.L)));
+  if (cuts.length) {
+    gl.clearStencil(0); gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+    gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.ALWAYS, 1, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+    gl.colorMask(false, false, false, false); gl.uniform1i(U.uMode, 4); setMask(NONE, NONE);
+    for (const p of cuts) { const w = wipeOf(p.L); if (w) gl.uniform4f(U.uWipe, w, outfitTr.line, p.L.y, p.L.h); drawRaw(p.mesh, p.tex, 1); if (w) gl.uniform4f(U.uWipe, 0, 0, 0, 1); }
+    gl.colorMask(true, true, true, true); gl.uniform1i(U.uMode, 0);
+    gl.stencilFunc(gl.NOTEQUAL, 1, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP); gl.disable(gl.STENCIL_TEST);
+  } else gl.clear(gl.COLOR_BUFFER_BIT);
   for (const d of draws) {
     if (d.mouth) { setBlend(false); if (keyMouth) makeLayer(keyMouth.draw, FACE, NONE); else mouth.draw(); continue; }
     if (d.keyEye) {   // キーの形の目: 下まつげ・二重の線を重ねてから、まつげ（キーの絵を重みで足した 1 枚）を重ねる
@@ -2280,14 +3017,112 @@ function render(time, dt) {
     }
     const p = d.p, L = p.L;
     if (!showHair && /^(結び髪|後ろ髪|頭\/前髪|頭\/帽子|頭\/ピン留め|頭\/顔\/輪郭\/前髪影)/.test(L.path)) continue;
+    const wipe = OUTFITS.length ? wipeOf(L) : 0;
+    if (OUTFITS.length && !wipe && outfitOff(L)) continue;
+    if (cuts.length) { if (/^(結び髪|後ろ髪|頭\/前髪|頭\/顔\/輪郭\/前髪影)/.test(L.path)) gl.enable(gl.STENCIL_TEST); else gl.disable(gl.STENCIL_TEST); }
     const a = (d.alpha ? d.alpha() : p.alpha() * (L.hidden && !p.diff ? 0 : 1)) * L.opacity;
     if (a <= 0.003) continue;
     setBlend(L.blend === 'multiply');
     setMask(p.lashFree && tune.lash > 0 ? NONE : p.sel1, p.sel2);   // まつげは、顔の輪郭の外へ出てよい（白目と瞳は、顔の中だけ）
     if (d.tint) gl.uniform3fv(U.uTint, d.tint);
+    if (L.lens) { lensUniform(L.lens); gl.uniform1i(U.uMode, 3); }
+    if (wipe) gl.uniform4f(U.uWipe, wipe, outfitTr.line, L.y, L.h);
     drawRaw(p.mesh, p.tex, a);
+    if (wipe) gl.uniform4f(U.uWipe, 0, 0, 0, 1);
+    if (L.lens) gl.uniform1i(U.uMode, 0);
     if (d.tint) gl.uniform3f(U.uTint, 1, 1, 1);
   }
+  if (cuts.length) gl.disable(gl.STENCIL_TEST);
+  if (drawTarget && drawTarget !== (pixActive() && PIX.fbo)) mangaPass(fo);
+  if (outfitTr || sparks.length) { if (pixActive()) gl.bindFramebuffer(gl.FRAMEBUFFER, PIX.fbo); sparkStep(dt); }   // ドット絵の表示のときは、キラキラもドットにする
+  if (pixActive()) { drawTarget = null; PIX.pass(); }
+}
+
+// 漫画の加工を、POST.fbo に描いた絵に掛けて、画面へ出す
+function mangaPass(o) {
+  const m = o.manga || {}, lv = m.levels || [0.78, 0.55, 0.3], tn = m.tone || [0.12, 0.38];
+  const sc = view.height / (2 * VIEW.half);   // モデルの 1 画素が、画面の何画素か
+  drawTarget = pixActive() ? PIX.fbo : null;   // ドット絵の表示もするときは、漫画にした絵を、ドット絵の描画先へ
+  gl.bindFramebuffer(gl.FRAMEBUFFER, drawTarget);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.useProgram(POST.prog);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, POST.tex);
+  gl.uniform1i(POST.U.uSrc, 0);
+  gl.uniform4f(POST.U.uLv, lv[0], lv[1], lv[2], m.gamma || 1);
+  gl.uniform4f(POST.U.uTn, tn[0], tn[1], Math.max(2, (m.cell || 9) * sc), m.line ?? 1);
+  const fx = outfitTr ? outfitTr.fx : 0;
+  gl.uniform4f(POST.U.uWp, fx, fx ? (outfitTr.line - (VIEW.cy - VIEW.half)) * sc : 0, Math.max(4, 26 * sc), view.height);
+  gl.blendFunc(gl.ONE, gl.ZERO);
+  gl.bindVertexArray(null);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.useProgram(prog);
+  setBlend(false);
+}
+
+// ---- 着替えのキラキラ ------------------------------------------------------
+// 境目の高さで、絵のある所（不透明な所）に、キラキラを出す。キラキラは、出た所の絵に付いて動く（部品の変形 deform で、毎フレーム位置を出す）
+const SPARK_TEX = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+  const g = x.createRadialGradient(32, 32, 0, 32, 32, 30);
+  g.addColorStop(0, 'rgba(255,255,240,1)'); g.addColorStop(0.18, 'rgba(255,240,190,0.75)'); g.addColorStop(0.5, 'rgba(255,220,150,0.18)'); g.addColorStop(1, 'rgba(255,210,140,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  x.fillStyle = 'rgba(255,255,255,0.95)';
+  for (const r of [0, Math.PI / 2]) { x.save(); x.translate(32, 32); x.rotate(r); x.beginPath(); x.moveTo(-31, 0); x.quadraticCurveTo(0, 2.2, 31, 0); x.quadraticCurveTo(0, -2.2, -31, 0); x.fill(); x.restore(); }
+  return makeTexture(c);
+})();
+const SPARK_MAX = 400, sparkMesh = stripMesh(SPARK_MAX * 4);
+function alphaAt(L, x, y) {
+  if (!L.img) return 0;
+  if (!L._ad) { try { const c = document.createElement('canvas'); c.width = L.img.width; c.height = L.img.height; const g = c.getContext('2d'); g.drawImage(L.img, 0, 0); L._ad = g.getImageData(0, 0, c.width, c.height); } catch (e) { L._ad = { width: 0 }; } }
+  const ad = L._ad, ix = Math.round(((x - L.x) / L.w) * ad.width), iy = Math.round(((y - L.y) / L.h) * ad.height);
+  if (!ad.width || ix < 0 || iy < 0 || ix >= ad.width || iy >= ad.height) return 0;
+  return ad.data[(iy * ad.width + ix) * 4 + 3];
+}
+function sparkStep(dt) {
+  if (!partOf.size) for (const p of parts) partOf.set(p.L, p);
+  // 出す: 境目の高さに、絵のある所を探す（変わるレイヤーを先に。顔のように変わらない所を通るときは、見えているレイヤーで）
+  if (outfitTr && FX && !skipDraw) {
+    const y = outfitTr.line;
+    const span = (L) => L.y <= y && y <= L.y + L.h && partOf.has(L);
+    let cand = outfitTr.layers.filter(span);
+    if (!cand.length) cand = draws.filter((d) => d.p && !d.p.diff && !d.p.L.hidden && !d.p.L.hairCut && !(OUTFITS.length && outfitOff(d.p.L)) && span(d.p.L)).map((d) => d.p.L);
+    outfitTr.acc = outfitTr.hold ? Math.max(0, 70 - sparks.length) : (outfitTr.acc || 0) + FX.rate * Math.min(dt, 0.1);   // 止めて撮るときは、70 個を保つ
+    while (outfitTr.acc >= 1 && cand.length && sparks.length < SPARK_MAX) {
+      outfitTr.acc -= 1;
+      const L = cand[Math.floor(Math.random() * cand.length)];
+      for (let k = 0; k < 10; k++) {
+        const x = L.x + Math.random() * L.w;
+        if (alphaAt(L, x, y) > 100) {
+          const life = 0.45 + Math.random() * 0.5;
+          sparks.push({ p: partOf.get(L), x, y: y + (Math.random() - 0.5) * 60, t: outfitTr.hold ? Math.random() * life * 0.8 : 0, life, size: (Math.random() < 0.25 ? 70 : 30) + Math.random() * 40, rot: Math.random() * Math.PI, vy: -(20 + Math.random() * 90) });
+          break;
+        }
+      }
+    }
+    if (!cand.length) outfitTr.acc = 0;
+  }
+  // 動かして、描く
+  const m = sparkMesh, P = m.pos, UV = m.uv, I = m.idx, o = [0, 0];
+  let n = 0;
+  for (let i = sparks.length - 1; i >= 0; i--) {
+    const s = sparks[i];
+    s.t += dt; s.y += s.vy * dt;
+    if (s.t >= s.life) { sparks.splice(i, 1); continue; }
+    s.p.deform(s.x, s.y, o);
+    const u = s.t / s.life, tw = Math.sin(Math.PI * u) * (0.75 + 0.25 * Math.sin(s.t * 30 + s.rot * 5));
+    const r = s.size * tw, c = Math.cos(s.rot + u * 1.2) * r, sn = Math.sin(s.rot + u * 1.2) * r;
+    const b = n * 8;
+    P[b] = o[0] - c + sn; P[b + 1] = o[1] - sn - c; P[b + 2] = o[0] + c + sn; P[b + 3] = o[1] + sn - c;
+    P[b + 4] = o[0] - c - sn; P[b + 5] = o[1] - sn + c; P[b + 6] = o[0] + c - sn; P[b + 7] = o[1] + sn + c;
+    UV.set([0, 0, 1, 0, 0, 1, 1, 1], b);
+    I.set([n * 4, n * 4 + 1, n * 4 + 2, n * 4 + 1, n * 4 + 3, n * 4 + 2], n * 6);
+    n++;
+  }
+  if (!n || skipDraw) return;
+  uploadAll(m, n * 4, n * 6);
+  gl.uniform1i(U.uMode, 0); setMask(NONE, NONE); gl.blendFunc(gl.ONE, gl.ONE);
+  drawRaw(m, SPARK_TEX, 1);
+  setBlend(false);
 }
 
 // ---- 入力: マウス / デモ / Webカメラ / マイク / 自動まばたき ----------------
@@ -3111,6 +3946,153 @@ if (model.mouthVector && model.mouthVector.style === 2) {
   const vr = $('#vowelrow');
   if (vr) { demo.className = 'ghost'; vr.appendChild(demo); } else demos.appendChild(demo);
 }
+// ---- 好みに合わせる: 見た目（ドット絵・テレビ風）。値はモデルごとにブラウザへ保存する
+{
+  const root = $('#p_pixel');
+  if (root) {
+    root.insertAdjacentHTML('beforeend', '<h3>見た目（ドット絵）</h3>');
+    const row = document.createElement('div'); row.className = 'row';
+    const cl = document.createElement('label'); cl.className = 'chk';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.id = 'pixon';
+    cl.appendChild(cb); cl.appendChild(document.createTextNode(' ドット絵にする'));
+    cl.title = 'P キーでも切り替え';
+    const rp = document.createElement('button'); rp.id = 'pixrepick'; rp.className = 'ghost'; rp.style.marginLeft = '12px'; rp.textContent = '色を選び直す';
+    rp.title = '今の画面の色から、使う色を選び直します（表情や向きを変えてから押すと、その色が選ばれやすくなります）';
+    row.appendChild(cl); row.appendChild(rp); root.appendChild(row);
+    // まとめて決めるボタン
+    const PRESETS = [
+      ['4色', '色を 4 色にします（携帯ゲーム機のような見え方）', { on: true, rows: 144, colors: 4, dither: 0.3, vivid: 0, keep: 0.3, pal: '' }],
+      ['緑の4色', '緑がかった 4 色だけで描きます（明るさの順に当てます）', { on: true, rows: 144, colors: 4, dither: 0.3, vivid: 0, keep: 0.3, pal: 'green4' }],
+      ['ドットトゥーン', '鮮やかな色・網点ひかえめ・1 秒 8 回の書き換え（コマ落とし）で、ドットのアニメのように', { on: true, rows: 160, colors: 24, dither: 0.1, vivid: 0.5, keep: 0.5, fps: 8, pal: '' }],
+    ];
+    const prow = document.createElement('div'); prow.className = 'row'; prow.id = 'pixpresets'; prow.style.margin = '6px 0';
+    root.appendChild(prow);
+    const box = document.createElement('div'); root.appendChild(box);
+    const items = [
+      { key: 'rows', label: 'ドットの細かさ（縦のマス数）', min: 60, max: 320, step: 4, fmt: (v) => v + ' マス' },
+      { key: 'colors', label: '色の数', min: 2, max: 64, step: 1, fmt: (v) => v + ' 色' },
+      { key: 'dither', label: '網点（色の境目）', min: 0, max: 1, step: 0.05, fmt: pct },
+      { key: 'vivid', label: '色の鮮やかさ', min: 0, max: 1, step: 0.05, fmt: (v) => (v > 0 ? '+' + pct(v) : 'そのまま') },
+      { key: 'keep', label: 'ちらつきおさえ（変化の小さいマスは書き換えない）', min: 0, max: 1, step: 0.05, fmt: (v) => (v > 0 ? pct(v) : 'なし') },
+    ];
+    const repickKeys = new Set(['colors', 'vivid']);
+    buildSliders(box, items, PIXS, () => { savePix(); });
+    for (const it of items) if (repickKeys.has(it.key)) it.input.addEventListener('change', () => { if (it.key === 'colors') PIXS.pal = ''; savePix(); PIX.repick(); });   // 色の数・鮮やかさは、つまみを離したときに選び直す
+    const note = document.createElement('div'); note.className = 'hint';
+    note.textContent = '画面全体を粗いマス目にして、決まった色だけで描きます。マス目は画面に固定なので、顔を振っても、ドットは正方形のままです。使う色は、オンにしたときの画面から選びます。';
+    root.appendChild(note);
+    const sync = () => { cb.checked = PIXS.on; box.style.opacity = PIXS.on ? '' : '0.5'; rp.disabled = !PIXS.on; };
+    const setOn = (on) => { if (on && !PIXS.on) PIX.repick(); PIXS.on = on; savePix(); sync(); };
+    cb.addEventListener('change', () => setOn(cb.checked));
+    rp.addEventListener('click', () => PIX.repick());
+    addEventListener('keydown', (e) => { if ((e.key === 'p' || e.key === 'P') && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '')) setOn(!PIXS.on); });
+    // 動き: 画面を書き換える回数（ドット絵と別にも効く）
+    root.insertAdjacentHTML('beforeend', '<h3 style="margin-top:10px">コマ落とし</h3>');
+    const fpsIt = [{ key: 'fps', label: '画面を書き換える回数（1 秒あたり）', min: 0, max: 30, step: 1, fmt: (v) => (v > 0 ? v + ' 回' : 'なめらか（毎コマ）') }];
+    buildSliders(root, fpsIt, PIXS, savePix);
+    const fnote = document.createElement('div'); fnote.className = 'hint';
+    fnote.textContent = '8 くらいにすると、アニメのような、カクカクした動きになります。動きや髪の揺れの計算は、そのまま続けて、絵を出す回数だけを減らします。';
+    root.appendChild(fnote);
+    // テレビ風の加工（ドット絵と別に使える）
+    root.insertAdjacentHTML('beforeend', '<h3 style="margin-top:10px">テレビ風</h3>');
+    // テレビ風と光を、まとめて決めるボタン（ドット絵・コマ落としは、使わない）
+    const TPRE = [
+      ['ブラウン管の逆光', 'ブラウン管の画面（走査線・にじみ・端の暗さ・RGB の粒）に、後ろ上からの光。90 年代のセル画アニメを、ブラウン管で見ているように',
+        { on: false, fps: 0, scan: 0.35, bleed: 0.5, vig: 0.5, mask: 0.4, maskType: 'grille', inter: false, lit: 0.15, rim: 0.8, lightAng: 70, lightColor: '#ffe2b8', lightMove: 'fixed' }],
+    ];
+    const trow = document.createElement('div'); trow.className = 'row'; trow.id = 'tvpresets'; trow.style.margin = '6px 0';
+    for (const [name, title, o] of TPRE) {
+      const b = document.createElement('button'); b.textContent = name; b.title = title;
+      b.addEventListener('click', () => setVals(o));   // setVals は、この欄の最後で作る（押されるときには、できている）
+      trow.appendChild(b);
+    }
+    root.appendChild(trow);
+    const tv = [
+      { key: 'scan', label: '走査線（横じま）の濃さ', min: 0, max: 1, step: 0.05, fmt: (v) => (v > 0 ? pct(v) : 'なし') },
+      { key: 'bleed', label: 'にじみ', min: 0, max: 1, step: 0.05, fmt: (v) => (v > 0 ? pct(v) : 'なし') },
+      { key: 'vig', label: '画面の端の暗さ', min: 0, max: 1, step: 0.05, fmt: (v) => (v > 0 ? pct(v) : 'なし') },
+      { key: 'mask', label: 'RGB の粒（ブラウン管）', min: 0, max: 1, step: 0.05, fmt: (v) => (v > 0 ? pct(v) : 'なし') },
+      { key: 'maskN', label: '粒の細かさ（横に並ぶ RGB の組の数）', min: 0, max: 800, step: 10, fmt: (v) => {
+        if (!v) return '自動（1 画素に 1 色）';
+        const most = Math.floor(view.width / 3);
+        const kind = v <= 200 ? '画面に顔を近づけたくらい' : v <= 400 ? '小さめの家庭用テレビ' : v <= 650 ? '家庭用テレビ' : '業務用モニター';
+        return v + ' 組（' + kind + '）' + (v > most ? '。この画面では ' + most + ' 組まで' : '');
+      } },
+    ];
+    buildSliders(root, tv, PIXS, savePix);
+    const mrow = document.createElement('div'); mrow.className = 'row';
+    const mlb = document.createElement('span'); mlb.textContent = '粒の並び ';
+    const msel = document.createElement('select'); msel.id = 'tvmasktype';
+    for (const [v, t] of [['grille', '縦じま'], ['slot', '点（1 段おきにずらす）']]) { const op = document.createElement('option'); op.value = v; op.textContent = t; msel.appendChild(op); }
+    msel.value = PIXS.maskType;
+    msel.addEventListener('change', () => { PIXS.maskType = msel.value; savePix(); });
+    mrow.appendChild(mlb); mrow.appendChild(msel); root.appendChild(mrow);
+    const irow = document.createElement('div'); irow.className = 'row';
+    const il = document.createElement('label'); il.className = 'chk';
+    const ib = document.createElement('input'); ib.type = 'checkbox'; ib.id = 'tvinter'; ib.checked = PIXS.inter;
+    il.appendChild(ib); il.appendChild(document.createTextNode(' インターレース（動いたときに、横じまのギザギザが出る）'));
+    ib.addEventListener('change', () => { PIXS.inter = ib.checked; savePix(); });
+    irow.appendChild(il); root.appendChild(irow);
+    const tnote = document.createElement('div'); tnote.className = 'hint';
+    tnote.textContent = 'インターレースは、1 行おきに前のコマを残します。止まっているときは、ちらつきません。ドット絵と一緒に使うと、1 マスが 1 行になります。画面の端の暗さと RGB の粒は、キャラの絵にだけ掛かります（背景の色には掛かりません）。RGB の粒は、ブラウザの拡大率が 100% でないと、しま模様（モアレ）が出ることがあります。';
+    root.appendChild(tnote);
+    // 光（簡易版のライティング。ドット絵・テレビ風と別に使える）
+    root.insertAdjacentHTML('beforeend', '<h3 style="margin-top:10px">光</h3>');
+    const LPRE = [
+      ['逆光', '後ろ上から光が当たって、輪郭がふわっと光ります', { lit: 0.15, rim: 0.8, lightAng: 70, lightColor: '#ffe2b8', lightMove: 'fixed' }],
+      ['夕日', '横から、だいだい色の光が当たります', { lit: 0.55, rim: 0.45, lightAng: 165, lightColor: '#ff9a52', lightMove: 'fixed' }],
+      ['画面の光', '下から、青白い光が当たります（暗い部屋でモニターを見ているように）', { lit: 0.45, rim: 0.35, lightAng: 285, lightColor: '#8fb6ff', lightMove: 'fixed' }],
+      ['回る光', '光が、ゆっくり回ります（15 秒で 1 周）', { lit: 0.45, rim: 0.55, lightColor: '#fff0d8', lightMove: 'spin' }],
+    ];
+    const lrow = document.createElement('div'); lrow.className = 'row'; lrow.id = 'lightpresets'; lrow.style.margin = '6px 0';
+    root.appendChild(lrow);
+    const lit = [
+      { key: 'lit', label: '面の光（光の側を明るく）', min: 0, max: 1, step: 0.05, fmt: (v) => (v > 0 ? pct(v) : 'なし') },
+      { key: 'rim', label: 'ふちの光（輪郭が光る）', min: 0, max: 1, step: 0.05, fmt: (v) => (v > 0 ? pct(v) : 'なし') },
+      { key: 'lightAng', label: '光の来る向き', min: 0, max: 359, step: 1, fmt: (v) => ['右', '右上', '上', '左上', '左', '左下', '下', '右下'][Math.round(v / 45) % 8] + '（' + v + '°）' },
+    ];
+    buildSliders(root, lit, PIXS, savePix);
+    for (const it of lit) it.input.addEventListener('change', () => { if (PIXS.on) PIX.repick(); });   // ドット絵のときは、光を変えたら、色を選び直す
+    const crow = document.createElement('div'); crow.className = 'row';
+    const clb = document.createElement('span'); clb.textContent = '光の色 ';
+    const cin = document.createElement('input'); cin.type = 'color'; cin.id = 'lightcolor'; cin.value = PIXS.lightColor;
+    cin.addEventListener('input', () => { PIXS.lightColor = cin.value; savePix(); });
+    cin.addEventListener('change', () => { if (PIXS.on) PIX.repick(); });
+    const mlb2 = document.createElement('span'); mlb2.textContent = '　動き ';
+    const mvs = document.createElement('select'); mvs.id = 'lightmove';
+    for (const [v, t] of [['fixed', 'そのまま'], ['spin', 'ゆっくり回る'], ['mouse', 'マウスの方向から']]) { const op = document.createElement('option'); op.value = v; op.textContent = t; mvs.appendChild(op); }
+    mvs.value = PIXS.lightMove;
+    mvs.addEventListener('change', () => { PIXS.lightMove = mvs.value; savePix(); });
+    crow.appendChild(clb); crow.appendChild(cin); crow.appendChild(mlb2); crow.appendChild(mvs); root.appendChild(crow);
+    const lnote = document.createElement('div'); lnote.className = 'hint';
+    lnote.textContent = '絵の形から、奥行きを推し量って光を当てる、簡易版です（ふちほど低く、顔は少し高い、丸く盛り上がった形とみなします）。髪の束や服のしわの凹凸までは、分かりません。絵に塗ってある影と食い違わないよう、ふちの光や色付きの光から試すのがおすすめです。';
+    root.appendChild(lnote);
+    for (const [name, title, o] of LPRE) {
+      const b = document.createElement('button'); b.textContent = name; b.title = title;
+      b.addEventListener('click', () => setVals(o));
+      lrow.appendChild(b);
+    }
+    const all = items.concat(fpsIt, tv, lit);
+    const setVals = (o) => {
+      for (const it of all) if (it.key in o) { PIXS[it.key] = o[it.key]; it.input.value = o[it.key]; it.show(); }
+      if ('pal' in o) PIXS.pal = o.pal;
+      if ('inter' in o) { PIXS.inter = o.inter; ib.checked = o.inter; }
+      if ('maskType' in o) { PIXS.maskType = o.maskType; msel.value = o.maskType; }
+      if ('lightColor' in o) { PIXS.lightColor = o.lightColor; cin.value = o.lightColor; }
+      if ('lightMove' in o) { PIXS.lightMove = o.lightMove; mvs.value = o.lightMove; }
+      if (['colors', 'vivid', 'pal', 'on', 'lit', 'rim', 'lightColor'].some((k) => k in o)) PIX.repick();
+      PIXS.on = o.on != null ? o.on : PIXS.on;
+      savePix(); sync();
+    };
+    for (const [name, title, o] of PRESETS) {
+      const b = document.createElement('button'); b.textContent = name; b.title = title;
+      b.addEventListener('click', () => setVals(Object.assign({ fps: 0 }, o)));
+      prow.appendChild(b);
+    }
+    sync();
+    PREF_RESETS.push(() => { const o = {}; for (const k of PIX_SAVE) o[k] = PIXS.def[k]; setVals(o); });
+  }
+}
 // ---- 「好みを全部もとに戻す」（動きの好み・向きの上限・マイクの口パクの 3 本・母音の口の大きさ。覚えた声は、消さない）
 {
   const b = document.createElement('button'); b.id = 'prefreset'; b.className = 'wide'; b.textContent = '好みを全部もとに戻す';
@@ -3233,6 +4215,12 @@ addEventListener('keydown', (e) => {
   const el = e.target || {}, tag = el.tagName || '';
   if (tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && el.type !== 'range' && el.type !== 'checkbox')) return;   // 文字を打つ欄では、効かせない
   if (e.key === 'h' || e.key === 'H') { toggleUi(); return; }
+  if (OUTFITS.length && (e.key === 'o' || e.key === 'O')) {   // 衣装を、順に切り替える（いつもの → 衣装 … → いつもの）
+    const ids = [''].concat(OUTFITS.map((o) => o.id));
+    outfitChange(() => { outfitSt.id = ids[(ids.indexOf(outfitSt.id) + 1) % ids.length]; });
+    return;
+  }
+  if (OUTFITS.length && (e.key === 'b' || e.key === 'B') && outfitHasHat(outfitSt.id)) { outfitChange(() => { outfitSt.hat = !outfitSt.hat; }); return; }   // 帽子をかぶる・外す
   if (/^[0-9]$/.test(e.key)) { const b = document.querySelectorAll('#exprs .favs button')[(+e.key + 9) % 10]; if (b) setExpr(b.dataset.name); }   // 1〜9・0 = 上に並んだ表情
 });
 // ---- OBS 用の URL: 今の配置・動かし方と、調整した値（キャラの初期値と違う物だけ）を入れた URL を作る。
@@ -3250,7 +4238,17 @@ $('#obsurl').addEventListener('click', () => {
   const p = new URLSearchParams();
   p.set('model', MODEL_NAME); p.set('ui', '0'); p.set('bg', 'transparent');
   if (!showHair) p.set('hair', '0');
+  if (OUTFITS.length && outfitSt.id) { p.set('outfit', outfitSt.id); if (!outfitSt.hat) p.set('hat', '0'); }   // 着替え（いつもの服なら、入れない）
   if (mode === 'camera' || mode === 'demo') p.set('mode', mode);
+  // ドット絵・テレビ風（初期値と違う物だけ）
+  if (PIXS.on) p.set('pixel', PIXS.rows); else if (PIXS.def.on) p.set('pixel', '0');
+  for (const [qk, k] of [['pixColors', 'colors'], ['pixDither', 'dither'], ['pixVivid', 'vivid'], ['pixKeep', 'keep'], ['pixFps', 'fps'], ['tvScan', 'scan'], ['tvBleed', 'bleed'], ['tvVig', 'vig'], ['tvMask', 'mask']]) if (PIXS[k] !== PIXS.def[k]) p.set(qk, PIXS[k]);
+  if (PIXS.maskType !== PIXS.def.maskType) p.set('tvMaskType', PIXS.maskType);
+  if (PIXS.maskN !== PIXS.def.maskN) p.set('tvMaskN', PIXS.maskN);
+  for (const [qk, k] of [['liLit', 'lit'], ['liRim', 'rim'], ['liAng', 'lightAng'], ['liMove', 'lightMove']]) if (PIXS[k] !== PIXS.def[k]) p.set(qk, PIXS[k]);
+  if (PIXS.lightColor !== PIXS.def.lightColor) p.set('liColor', PIXS.lightColor.slice(1));
+  if (PIXS.pal !== PIXS.def.pal) p.set('pixPalName', PIXS.pal);
+  if (PIXS.inter !== PIXS.def.inter) p.set('tvInter', PIXS.inter ? '1' : '0');
   p.set('cx', Math.round(VIEW.cx)); p.set('cy', Math.round(VIEW.cy)); p.set('zoom', r3(1060 / VIEW.half));
   if (Object.keys(set).length) p.set('set', JSON.stringify(set));
   const url = location.origin + location.pathname + '?' + p.toString();
@@ -3284,6 +4282,7 @@ if (fixed) {   // 固定表示のときは、表情を最初から掛けきっ�
   for (const k of EX_KEYS) ex[k] = e[k] || 0;
   ex.eyeMul = e.eyeMul ?? 1; ex.mouthWidth = e.mouthWidth ?? 1; ex.eyeMulR = e.eyeMulR ?? 1; ex.eyeMulL = e.eyeMulL ?? 1;
   for (const d of e.diffs || []) diffW[d] = 1;
+  for (const p of parts) if (p.emote && (p.L.emote.expr || []).includes(exprName)) { p.emote.w = 1; p.emote.on = true; }
 }
 
 // ---- メインループ ----------------------------------------------------------
@@ -3316,6 +4315,7 @@ function step(time, dt) {
   const on = new Set(((hideSwap && tEx < 0.075 ? EXPR[exprPrev] : e).diffs) || []);
   const kd = hideSwap ? 1 - Math.exp(-dt * 40) : kx;
   for (const p of parts) if (p.diff) diffW[p.diff] = (diffW[p.diff] || 0) + ((on.has(p.diff) ? 1 : 0) - (diffW[p.diff] || 0)) * kd;
+  for (const p of parts) if (p.emote) p.step(dt);   // 漫符（model.json のレイヤーの emote）
   resize();
   render(time, dt);
 }
