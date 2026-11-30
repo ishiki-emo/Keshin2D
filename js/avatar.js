@@ -1388,9 +1388,14 @@ function earDeform(x, y, out) {
 //   stand: true（上へ伸びる毛 sprout は、書かなければ true。ほかは false = 前と同じ）: 面から立っている物。位置は、付いている点と同じに動かし、
 //          向きは、頭のかしげだけを写す（面の縮みは写さない）。面に寝ている物（ヘアピン）は、面と一緒に縮むが、面から立つ毛は、縮まない。
 //          写すと、右を向いたときだけ幅が 1 割 狭くなり（左では狭くならない）、下を向くと高さが 6% 縮んだ
+//   anchors: [[x1, y1], [x2, y2]]（書かなければ前と同じ = 1 点）: 2 つの点に合わせる。位置は 2 点のまん中、横の向き・縮みは 2 点を結ぶ線、
+//          縦は 2 点での縦の縮みの平均（メガネ: 左右の瞳のまん中に置くと、どの向きでも、レンズが目の上に来る。1 点で合わせると、
+//          鼻の付け根では鼻すじの坂を拾って左右で縮み方が逆になり、眉間では目より大きく横へ動いて、メガネが顔の外へはみ出した）
 const FRAME_H = 12;
 function makeFrame(spec, ax0, ay0, standDef = false) {
-  const ax = spec.anchor ? spec.anchor[0] : ax0, ay = spec.anchor ? spec.anchor[1] : ay0;
+  const two = Array.isArray(spec.anchors) && spec.anchors.length === 2 ? spec.anchors : null;
+  const ax = two ? (two[0][0] + two[1][0]) / 2 : spec.anchor ? spec.anchor[0] : ax0;
+  const ay = two ? (two[0][1] + two[1][1]) / 2 : spec.anchor ? spec.anchor[1] : ay0;
   const stand = typeof spec.stand === 'boolean' ? spec.stand : standDef;
   const f = { ax, ay, stamp: -1, p: [0, 0], J: [1, 0, 0, 1] }, o0 = [0, 0], o1 = [0, 0], o2 = [0, 0];
   let F = null, g = null;
@@ -1412,6 +1417,17 @@ function makeFrame(spec, ax0, ay0, standDef = false) {
       f.p[0] = o0[0]; f.p[1] = o0[1];
       const a = Math.atan2(pose.sr, pose.cr), ca = Math.cos(a), sa = Math.sin(a);
       f.J[0] = ca; f.J[1] = -sa; f.J[2] = sa; f.J[3] = ca;
+      return;
+    }
+    if (two) {
+      const o3 = [0, 0], o4 = [0, 0];
+      F(two[0][0], two[0][1], o0); F(two[1][0], two[1][1], o1);
+      F(two[0][0], two[0][1] + FRAME_H, o2); F(two[1][0], two[1][1] + FRAME_H, o3);
+      f.p[0] = (o0[0] + o1[0]) / 2; f.p[1] = (o0[1] + o1[1]) / 2;
+      const jy0 = (o2[0] - o0[0] + o3[0] - o1[0]) / (2 * FRAME_H), jy1 = (o2[1] - o0[1] + o3[1] - o1[1]) / (2 * FRAME_H);
+      const dx = two[1][0] - two[0][0], dy = two[1][1] - two[0][1];
+      o4[0] = o1[0] - o0[0] - jy0 * dy; o4[1] = o1[1] - o0[1] - jy1 * dy;
+      f.J[0] = o4[0] / dx; f.J[1] = jy0; f.J[2] = o4[1] / dx; f.J[3] = jy1;
       return;
     }
     F(ax, ay, o0); F(ax + FRAME_H, ay, o1); F(ax, ay + FRAME_H, o2);
