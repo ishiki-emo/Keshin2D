@@ -2085,7 +2085,7 @@ function makeLayer(drawFn, sel1, sel2, alpha = 1) {
   gl.uniform1i(U.uMode, 0); gl.blendFunc(gl.ONE, gl.ONE);
   setMask(NONE, NONE);
   drawFn();
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, drawTarget);
   setBlend(false); setMask(sel1, sel2);
   gl.uniform4f(U.uView, 0, 0, 1, 1);
   drawRaw(fsQuad, layerTex, alpha);
@@ -2141,6 +2141,81 @@ function addPart(L) {
 const pFace = parts.find((p) => p.L.name === '輪郭ベース');
 const pWhiteR = parts.find((p) => p.L.name === '白目R'), pWhiteL = parts.find((p) => p.L.name === '白目L');
 
+// ---- 漫画（白黒）の加工 ------------------------------------------------------
+// model.json の outfits に "filter": "manga" の衣装があるモデルだけ使う（無いモデルは、前と同じ = 画面へ直接描く）。
+// その衣装のときは、全部をいったん別の描画先へ描いてから、白黒の漫画風（白・トーン 2 段・ベタ・線）に変えて、画面へ出す。
+// 調整は、その衣装の "manga": { "levels": [白の下限, 薄いトーンの下限, 濃いトーンの下限]（明るさ 0〜1）, "tone": [薄い, 濃い]（点の面積の割合）,
+//   "cell": トーンの点の間隔（モデルの画素）, "line": 色の境目に足す線の強さ（0 で足さない）, "gamma": 明るさの補正 }
+const POST = (() => {
+  if (!(Array.isArray(model.outfits) && model.outfits.some((o) => o && o.filter === 'manga'))) return null;
+  const sh = (type, src) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  };
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, `#version 300 es
+    void main(){ vec2 v = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(v * 2.0 - 1.0, 0.0, 1.0); }`));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `#version 300 es
+    precision highp float; out vec4 o;
+    uniform sampler2D uSrc;
+    uniform vec4 uLv;    // x 白の下限, y 薄いトーンの下限, z 濃いトーンの下限, w 明るさの補正（gamma）
+    uniform vec4 uTn;    // x 薄いトーンの点の面積, y 濃いトーンの点の面積, z 点の間隔（画面の画素）, w 線の強さ
+    uniform vec4 uWp;    // x 0 全部漫画・1 線より下が漫画・2 線より上が漫画, y 線の高さ（画面の上からの画素）, z 光る幅（画素）, w 画面の高さ
+    float lumAt(ivec2 q){ vec4 c = texelFetch(uSrc, q, 0); return dot(c.rgb, vec3(0.299, 0.587, 0.114)) + 1.0 - c.a; }   // 白い紙の上に置いた明るさ
+    float dotCov(vec2 px, float k){   // 45° 傾けた網点。k = 黒い点の面積の割合
+      vec2 r = vec2(px.x + px.y, px.y - px.x) * 0.70710678 / uTn.z;
+      float d = length(fract(r) - 0.5), rad = sqrt(k / 3.14159265), aa = 0.7 / uTn.z;
+      return 1.0 - smoothstep(rad - aa, rad + aa, d);
+    }
+    void main(){
+      ivec2 q = ivec2(gl_FragCoord.xy);
+      vec4 c = texelFetch(uSrc, q, 0);
+      if (c.a < 0.004) { o = vec4(0.0); return; }
+      vec3 rgb = c.rgb / c.a;
+      float L = pow(clamp(dot(rgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0), uLv.w);
+      // 明るさで 4 段に分ける（白・薄いトーン・濃いトーン・ベタ）。境目は少しだけぼかす
+      float w = 0.012;
+      float s1 = smoothstep(uLv.x - w, uLv.x + w, L), s2 = smoothstep(uLv.y - w, uLv.y + w, L), s3 = smoothstep(uLv.z - w, uLv.z + w, L);
+      vec2 px = gl_FragCoord.xy;
+      float ink = mix(1.0, mix(dotCov(px, uTn.y), mix(dotCov(px, uTn.x), 0.0, s1), s2), s3);
+      // 色の境目に、線を足す（白黒にすると、同じ明るさの色の境目が消えるため）
+      if (uTn.w > 0.0) {
+        float gx = lumAt(q + ivec2(1, 0)) - lumAt(q - ivec2(1, 0)), gy = lumAt(q + ivec2(0, 1)) - lumAt(q - ivec2(0, 1));
+        ink = max(ink, smoothstep(0.18, 0.42, length(vec2(gx, gy)) * uTn.w));
+      }
+      vec3 m = vec3(1.0 - ink);
+      float fm = 1.0, glow = 0.0;
+      if (uWp.x > 0.5) {
+        float y = uWp.w - gl_FragCoord.y, sw = smoothstep(uWp.y - 4.0, uWp.y + 4.0, y);
+        fm = uWp.x < 1.5 ? sw : 1.0 - sw;
+        glow = exp(-pow((y - uWp.y) / uWp.z, 2.0));
+      }
+      vec3 r = mix(rgb, m, fm);
+      r = mix(r, vec3(1.0, 0.95, 0.78), glow * 0.8);
+      o = vec4(r * c.a, c.a);
+    }`));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const U2 = {};
+  for (const n of ['uSrc', 'uLv', 'uTn', 'uWp']) U2[n] = gl.getUniformLocation(p, n);
+  const tex = gl.createTexture(), fbo = gl.createFramebuffer(), rb = gl.createRenderbuffer();
+  return {
+    prog: p, U: U2, tex, fbo,
+    size(w, h) {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, w, h);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, rb);
+    },
+  };
+})();
+let drawTarget = null;   // 本描画の描画先（null = 画面。漫画の加工のときは POST.fbo）
+
 // ---- マスク用の描画先 ------------------------------------------------------
 const maskTex = gl.createTexture();
 const maskFbo = gl.createFramebuffer();
@@ -2165,6 +2240,7 @@ function resize() {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.bindFramebuffer(gl.FRAMEBUFFER, layerFbo);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, layerTex, 0);
+  if (POST) POST.size(w, h);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 }
 addEventListener('resize', resize);
@@ -2262,6 +2338,8 @@ outfitApply();
 // そのレイヤーを、その衣装（省略で、今の衣装）で隠すか
 const offIn = (L, st, hide) => (L.outfit ? (L.outfit !== st.id || (L.outfitHat && !st.hat)) : hide.has(L.name));
 const outfitOff = (L) => offIn(L, outfitSt, outfitHide);
+// その衣装の、絵全体の加工（"filter": "manga" = 白黒の漫画風。POST が作れたときだけ）
+const filterOf = (st) => { const o = OUTFITS.find((x) => x.id === st.id); return POST && o && o.filter === 'manga' ? o : null; };
 // 着替えの演出（model.json の outfitFx。書かなければ、ワイプとキラキラ = 衣装のあるモデルだけ。false で、すぐ切り替える）:
 // 下から上へ、前の衣装が消え、次の衣装が出る（同時のワイプ）。境目は光り、キラキラが出る。境目は、絵の中の高さで決めるので、動いている途中でも、体に付いていく。
 // { "dur": 秒（省略で、変わる範囲の高さから 0.7〜1.8 秒）, "rate": 1 秒あたりのキラキラの数（省略 110） }
@@ -2278,11 +2356,13 @@ function outfitStart(prev) {
     const o = !offIn(L, prev, ph), n = !offIn(L, outfitSt, outfitHide);
     if (o && !n) { vanish.add(L.name); ch.push(L); } else if (!o && n) { appear.add(L.name); ch.push(L); }
   }
-  const vis = ch.filter((L) => !L.hairCut);   // 髪よけ（見えない）は、境目の動く範囲・キラキラを出す所に入れない
+  let vis = ch.filter((L) => !L.hairCut);   // 髪よけ（見えない）は、境目の動く範囲・キラキラを出す所に入れない
+  const f0 = filterOf(prev), f1 = filterOf(outfitSt), fx = f0 !== f1 ? (f1 ? 1 : 2) : 0;   // 絵全体の加工が変わるとき: 1 加工を始める・2 やめる
+  if (fx && !vis.length) vis = LAYERS.filter((L) => partOf.has(L) && !L.hidden && !L.hairCut && !L.path.startsWith('表情差分') && !offIn(L, outfitSt, outfitHide));
   if (!vis.length) return;
   const y0 = Math.max(...vis.map((L) => L.y + L.h)) + 10, y1 = Math.min(...vis.map((L) => L.y)) - 10;
   const dur = typeof FX.dur === 'number' ? FX.dur : clamp((y0 - y1) / 1700, 0.7, 1.8);
-  outfitTr = { t: 0, dur, y0, y1, line: y0, appear, vanish, layers: vis };
+  outfitTr = { t: 0, dur, y0, y1, line: y0, appear, vanish, layers: vis, fx, fo: fx === 2 ? f0 : f1 };
 }
 // 着替える（画面の「衣装」・「帽子をかぶる」と、キーの O・B から）。mut で outfitSt を変える。変わったときだけ、演出を始めて、覚える
 let outfitSync = () => {};
@@ -2434,6 +2514,10 @@ function render(time, dt) {
   }
   // ワイプの向き（0 なし・1 線より下を出す = 次の衣装・2 線より上を出す = 前の衣装）
   const wipeOf = (L) => (!outfitTr ? 0 : outfitTr.appear.has(L.name) ? 1 : outfitTr.vanish.has(L.name) ? 2 : 0);
+  // 漫画の加工: 今の衣装か、着替えの途中で加工が変わるときは、別の描画先へ描いてから、加工して画面へ出す
+  const fo = POST ? (outfitTr && outfitTr.fx ? outfitTr.fo : filterOf(outfitSt)) : null;
+  drawTarget = fo && !skipDraw ? POST.fbo : null;
+  if (drawTarget) gl.bindFramebuffer(gl.FRAMEBUFFER, drawTarget);
   // 帽子の髪よけ: 今の衣装で出ている物の形を、ステンシルに書く。髪のレイヤーは、その外だけに描く
   const cuts = hairCuts.filter((p) => showHair && (!(OUTFITS.length && outfitOff(p.L)) || wipeOf(p.L)));
   if (cuts.length) {
@@ -2474,7 +2558,29 @@ function render(time, dt) {
     if (d.tint) gl.uniform3f(U.uTint, 1, 1, 1);
   }
   if (cuts.length) gl.disable(gl.STENCIL_TEST);
+  if (drawTarget) mangaPass(fo);
   if (outfitTr || sparks.length) sparkStep(dt);
+}
+
+// 漫画の加工を、POST.fbo に描いた絵に掛けて、画面へ出す
+function mangaPass(o) {
+  const m = o.manga || {}, lv = m.levels || [0.78, 0.55, 0.3], tn = m.tone || [0.12, 0.38];
+  const sc = view.height / (2 * VIEW.half);   // モデルの 1 画素が、画面の何画素か
+  drawTarget = null;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, drawTarget);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.useProgram(POST.prog);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, POST.tex);
+  gl.uniform1i(POST.U.uSrc, 0);
+  gl.uniform4f(POST.U.uLv, lv[0], lv[1], lv[2], m.gamma || 1);
+  gl.uniform4f(POST.U.uTn, tn[0], tn[1], Math.max(2, (m.cell || 9) * sc), m.line ?? 1);
+  const fx = outfitTr ? outfitTr.fx : 0;
+  gl.uniform4f(POST.U.uWp, fx, fx ? (outfitTr.line - (VIEW.cy - VIEW.half)) * sc : 0, Math.max(4, 26 * sc), view.height);
+  gl.blendFunc(gl.ONE, gl.ZERO);
+  gl.bindVertexArray(null);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.useProgram(prog);
+  setBlend(false);
 }
 
 // ---- 着替えのキラキラ ------------------------------------------------------
