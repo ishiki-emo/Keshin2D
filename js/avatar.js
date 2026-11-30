@@ -229,7 +229,8 @@ bakeClip(byName['カーディガン影L'], byName['シャツ']);
 
 // ---- WebGL -----------------------------------------------------------------
 const view = $('#view');
-const gl = view.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: true });
+// 帽子の髪よけ（レイヤーの hairCut）があるモデルだけ、ステンシルを使う（無いモデルは、前と同じ）
+const gl = view.getContext('webgl2', Object.assign({ alpha: true, premultipliedAlpha: true, antialias: true }, LAYERS.some((L) => L.hairCut) ? { stencil: true } : {}));
 if (!gl) { status('WebGL2 が使えません'); throw new Error('no webgl2'); }
 const prog = (() => {
   const sh = (type, src) => {
@@ -244,13 +245,21 @@ const prog = (() => {
       vUV = aUV; vScr = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }`));
   gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `#version 300 es
     precision highp float; in vec2 vUV; in vec2 vScr; out vec4 o;
-    uniform sampler2D uTex; uniform sampler2D uMask; uniform float uAlpha; uniform int uMode; // 0 通常 1 乗算 2 マスク描き込み 3 レンズ
+    uniform sampler2D uTex; uniform sampler2D uMask; uniform float uAlpha; uniform int uMode; // 0 通常 1 乗算 2 マスク描き込み 3 レンズ 4 形だけ（ステンシル用）
     uniform vec4 uSel1; uniform vec4 uSel2; uniform vec3 uTint;
     uniform vec4 uLens; // レンズ（uMode 3）: x 地の白さ, y 光の筋の位置, z 光の筋の強さ, w 白く光る強さ
+    uniform vec4 uWipe; // 着替えのワイプ: x 0 なし・1 線より下を出す・2 線より上を出す, y 線の高さ（モデルの座標）, z レイヤーの上の端, w レイヤーの高さ
     void main(){
       vec4 c = texture(uTex, vUV);
       c.rgb *= uTint;
       if (uMode == 2) { o = vec4(c.a * uAlpha); return; }
+      float wf = 1.0, wg = 0.0;
+      if (uWipe.x > 0.5) {   // 絵の中の高さ（動いても、絵に付いている）で切るので、境目は、体の動きに付いていく
+        float yR = uWipe.z + vUV.y * uWipe.w, sw = smoothstep(uWipe.y - 6.0, uWipe.y + 6.0, yR);
+        wf = uWipe.x < 1.5 ? sw : 1.0 - sw;
+        wg = exp(-pow((yR - uWipe.y) / 26.0, 2.0));
+      }
+      if (uMode == 4) { if (c.a * wf < 0.5) discard; o = vec4(0.0); return; }
       float f = 1.0;
       vec4 m = texture(uMask, vScr);
       if (dot(uSel1, vec4(1.0)) > 0.5) f *= dot(m, uSel1);
@@ -263,7 +272,8 @@ const prog = (() => {
         o = vec4(vec3(a), a);
         return;
       }
-      c *= uAlpha * f;
+      c *= uAlpha * f * wf;
+      if (wg > 0.0 && uMode == 0) c.rgb = mix(c.rgb, c.a * vec3(1.0, 0.95, 0.78), wg * 0.8);   // 境目を、光らせる
       if (uMode == 1) o = vec4(vec3(1.0 - c.a) + c.rgb, 1.0); else o = c;
     }`));
   gl.bindAttribLocation(p, 0, 'aPos');
@@ -274,7 +284,7 @@ const prog = (() => {
 })();
 gl.useProgram(prog);
 const U = {};
-for (const n of ['uView', 'uTex', 'uMask', 'uAlpha', 'uMode', 'uSel1', 'uSel2', 'uTint', 'uLens']) U[n] = gl.getUniformLocation(prog, n);
+for (const n of ['uView', 'uTex', 'uMask', 'uAlpha', 'uMode', 'uSel1', 'uSel2', 'uTint', 'uLens', 'uWipe']) U[n] = gl.getUniformLocation(prog, n);
 gl.uniform3f(U.uTint, 1, 1, 1);
 gl.uniform1i(U.uTex, 0);
 gl.uniform1i(U.uMask, 1);
@@ -404,7 +414,7 @@ const crown = (r) => (y) => (y < 300 ? r * Math.sqrt(Math.max(0.04, 1 - ((300 - 
 // どれも同じ面（SHELL.hat）で動かすので、分けた所のつなぎ目は、ずれない。ドームの高さ（y0・h）は、分けた全部を合わせた範囲で決める
 // （分けないモデルは、前と同じく、最初の 1 枚の範囲）
 const HAT_L = (() => {
-  const a = LAYERS.filter((L) => L.path === '頭/帽子');
+  const a = LAYERS.filter((L) => L.path === '頭/帽子' && !L.hairCut);
   if (!Array.isArray(model.hatParts) || a.length < 2) return a[0];
   const b = a.filter((L) => L.name === '帽子' || model.hatParts.includes(L.name));
   if (b.length < 2) return a[0];
@@ -2084,6 +2094,7 @@ function makeLayer(drawFn, sel1, sel2, alpha = 1) {
 
 // ---- 描画リストを組む ------------------------------------------------------
 const draws = [];      // 描く順
+const hairCuts = [];   // 帽子の髪よけ（レイヤーの hairCut）。その衣装で帽子をかぶっているとき、この形の中の髪を描かない
 const parts = [];      // 毎フレーム頂点を更新するもの
 function addPart(L) {
   const p = classify(L);
@@ -2112,6 +2123,7 @@ function addPart(L) {
     }
     if (L.path.startsWith('頭/顔/口')) { if (!mouthDone) { draws.push({ mouth: true }); mouthDone = true; } continue; }
     if (L.path === '頭/前髪' && !diffDone) { diffDone = true; for (const p of faceDiff) draws.push({ p }); }   // 差分は眉の上・前髪（いちばん下のレイヤー）の下
+    if (L.hairCut) continue;   // 帽子の髪よけは、ほかの全部のあとで作る（髪の揺れのばねを作る順番が変わると、いつもの服の髪の動きまで変わったため）
     const p = addPart(L);
     if (!p) continue;
     draws.push({ p });
@@ -2119,6 +2131,7 @@ function addPart(L) {
     if (L.name === 'ハイライト1L') for (const d of irisDiff('L')) draws.push({ p: d });
     if (L.path === '頭/顔/眉毛') browParts.push(p);
   }
+  for (const L of LAYERS) if (L.hairCut) { const p = addPart(L); if (p) hairCuts.push(p); }   // 帽子の髪よけ: 描かない（ステンシルに形だけ書く）
   // まつげを、髪の上にも重ねる（キーの形の目だけ。model.json の lashOver）
   const lashOver = q.has('lashOver') ? +q.get('lashOver') : model.lashOver;   // ?lashOver= で試せる
   if (lashOver > 0) for (const k of ['R', 'L']) if (eyes[k].ke) draws.push({ keyEye: k, over: lashOver });
@@ -2230,6 +2243,79 @@ let showHair = q.get('hair') !== '0';   // 髪を描くか（既定は描く。?
   const box = $('#hair');
   if (box) { box.checked = showHair; box.addEventListener('change', (e) => { showHair = e.target.checked; }); }
 }
+// 着替え（model.json の outfits。書かなければ、無し = 前と同じ）: [{"id": 衣装の名前, "label": 画面での名前, "hide": [その衣装のとき隠すレイヤー名]}]。
+// レイヤーの outfit が衣装の名前のものは、その衣装のときだけ描く。outfitHat のものは、衣装の帽子（「帽子をかぶる」を外すと描かない）。
+// 選んだ衣装はブラウザに覚える（モデルごと）。URL の ?outfit=名前・?hat=0 が優先（OBS の URL・撮影用）
+const OUTFITS = Array.isArray(model.outfits) ? model.outfits.filter((o) => o && o.id) : [];
+const OUTFIT_KEY = MODEL_NAME + '.outfit.v1';
+const outfitSt = { id: '', hat: true };
+if (OUTFITS.length) {
+  try { const v = JSON.parse(localStorage.getItem(OUTFIT_KEY) || 'null'); if (v) { outfitSt.id = typeof v.id === 'string' ? v.id : ''; outfitSt.hat = v.hat !== false; } } catch (e) { /* 保存が使えない環境では、いつもの服 */ }
+  if (q.has('outfit')) outfitSt.id = q.get('outfit');
+  if (q.has('hat')) outfitSt.hat = q.get('hat') !== '0';
+  if (outfitSt.id && !OUTFITS.some((o) => o.id === outfitSt.id)) outfitSt.id = '';
+}
+const hideOf = (st) => { const o = OUTFITS.find((x) => x.id === st.id); return new Set(o && Array.isArray(o.hide) ? o.hide : []); };
+let outfitHide = new Set();
+const outfitApply = () => { outfitHide = hideOf(outfitSt); };
+outfitApply();
+// そのレイヤーを、その衣装（省略で、今の衣装）で隠すか
+const offIn = (L, st, hide) => (L.outfit ? (L.outfit !== st.id || (L.outfitHat && !st.hat)) : hide.has(L.name));
+const outfitOff = (L) => offIn(L, outfitSt, outfitHide);
+// 着替えの演出（model.json の outfitFx。書かなければ、ワイプとキラキラ = 衣装のあるモデルだけ。false で、すぐ切り替える）:
+// 下から上へ、前の衣装が消え、次の衣装が出る（同時のワイプ）。境目は光り、キラキラが出る。境目は、絵の中の高さで決めるので、動いている途中でも、体に付いていく。
+// { "dur": 秒（省略で、変わる範囲の高さから 0.7〜1.8 秒）, "rate": 1 秒あたりのキラキラの数（省略 110） }
+const FX = model.outfitFx === false ? null : Object.assign({ rate: 110 }, typeof model.outfitFx === 'object' ? model.outfitFx : {});
+let outfitTr = null;
+const partOf = new Map();   // レイヤー → 部品（キラキラ・着替えの範囲に使う。部品ができたあとで埋める）   // 着替えの途中: { t, dur, y0, y1, line, appear: Set, vanish: Set, layers: [] }
+const sparks = [];
+function outfitStart(prev) {
+  if (!FX) return;
+  if (!partOf.size) for (const p of parts) partOf.set(p.L, p);
+  const ph = hideOf(prev), appear = new Set(), vanish = new Set(), ch = [];
+  for (const L of LAYERS) {
+    if (!L.outfit && !ph.has(L.name) && !outfitHide.has(L.name)) continue;
+    const o = !offIn(L, prev, ph), n = !offIn(L, outfitSt, outfitHide);
+    if (o && !n) { vanish.add(L.name); ch.push(L); } else if (!o && n) { appear.add(L.name); ch.push(L); }
+  }
+  const vis = ch.filter((L) => !L.hairCut);   // 髪よけ（見えない）は、境目の動く範囲・キラキラを出す所に入れない
+  if (!vis.length) return;
+  const y0 = Math.max(...vis.map((L) => L.y + L.h)) + 10, y1 = Math.min(...vis.map((L) => L.y)) - 10;
+  const dur = typeof FX.dur === 'number' ? FX.dur : clamp((y0 - y1) / 1700, 0.7, 1.8);
+  outfitTr = { t: 0, dur, y0, y1, line: y0, appear, vanish, layers: vis };
+}
+// 着替える（画面の「衣装」・「帽子をかぶる」と、キーの O・B から）。mut で outfitSt を変える。変わったときだけ、演出を始めて、覚える
+let outfitSync = () => {};
+function outfitChange(mut) {
+  const prev = Object.assign({}, outfitSt);
+  mut();
+  if (prev.id === outfitSt.id && prev.hat === outfitSt.hat) return;
+  outfitApply(); outfitStart(prev); outfitSync();
+  try { localStorage.setItem(OUTFIT_KEY, JSON.stringify(outfitSt)); } catch (e) { /* 保存できなくても動作は続ける */ }
+}
+const outfitHasHat = (id) => LAYERS.some((L) => L.outfit === id && L.outfitHat);
+if (OUTFITS.length) { // 画面の「衣装」（衣装のあるモデルだけ出す）
+  const host = document.querySelector('.sec.main[data-sec="prefs"]');
+  if (host) {
+    const row = document.createElement('div'); row.className = 'row'; row.id = 'outfitrow'; row.style.margin = '6px 0 10px';
+    const lb = document.createElement('span'); lb.textContent = '衣装 ';
+    const sel = document.createElement('select'); sel.id = 'outfit';
+    for (const [id, label] of [['', 'いつもの']].concat(OUTFITS.map((o) => [o.id, o.label || o.id]))) { const op = document.createElement('option'); op.value = id; op.textContent = label; sel.appendChild(op); }
+    const hl = document.createElement('label'); hl.className = 'chk'; hl.style.marginLeft = '12px';
+    const hb = document.createElement('input'); hb.type = 'checkbox'; hb.id = 'outfithat';
+    hl.appendChild(hb); hl.appendChild(document.createTextNode(' 帽子をかぶる'));
+    const sync = () => { sel.value = outfitSt.id; hb.checked = outfitSt.hat; hl.hidden = !outfitHasHat(outfitSt.id); };
+    sel.addEventListener('change', () => outfitChange(() => { outfitSt.id = sel.value; }));
+    hb.addEventListener('change', () => outfitChange(() => { outfitSt.hat = hb.checked; }));
+    sel.title = 'O キーでも切り替え'; hl.title = 'B キーでも切り替え';
+    row.append(lb, sel, hl); host.parentNode.insertBefore(row, host); outfitSync = sync; sync();
+  }
+}
+// 確認用: ?outfitFxAt=0〜1 で、着替えの途中（いつもの服 → URL の outfit。?outfitFrom= で、前の衣装）を、その進み具合で止めて表示する（撮影用）
+if (OUTFITS.length && q.has('outfitFxAt') && FX) {
+  outfitStart({ id: q.get('outfitFrom') || '', hat: true });
+  if (outfitTr) { outfitTr.hold = true; outfitTr.t = clamp(+q.get('outfitFxAt'), 0, 1) * outfitTr.dur; }
+}
 let skipDraw = false;  // 確認用の早送り中は、計算だけして描かない
 
 let frameT = 0;   // いま描いているフレームの時刻（ミリ秒）。毛束のそよぎに使う
@@ -2339,7 +2425,25 @@ function render(time, dt) {
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, maskTex);
 
   // --- 本描画 ---
-  gl.clear(gl.COLOR_BUFFER_BIT);
+  // 着替えの途中: 境目の高さを進める
+  if (outfitTr) {
+    if (!outfitTr.hold) outfitTr.t += dt;
+    const u = clamp(outfitTr.t / outfitTr.dur, 0, 1), e = u * u * (3 - 2 * u);
+    outfitTr.line = lerp(outfitTr.y0, outfitTr.y1, e);
+    if (u >= 1) outfitTr = null;
+  }
+  // ワイプの向き（0 なし・1 線より下を出す = 次の衣装・2 線より上を出す = 前の衣装）
+  const wipeOf = (L) => (!outfitTr ? 0 : outfitTr.appear.has(L.name) ? 1 : outfitTr.vanish.has(L.name) ? 2 : 0);
+  // 帽子の髪よけ: 今の衣装で出ている物の形を、ステンシルに書く。髪のレイヤーは、その外だけに描く
+  const cuts = hairCuts.filter((p) => showHair && (!(OUTFITS.length && outfitOff(p.L)) || wipeOf(p.L)));
+  if (cuts.length) {
+    gl.clearStencil(0); gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+    gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.ALWAYS, 1, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+    gl.colorMask(false, false, false, false); gl.uniform1i(U.uMode, 4); setMask(NONE, NONE);
+    for (const p of cuts) { const w = wipeOf(p.L); if (w) gl.uniform4f(U.uWipe, w, outfitTr.line, p.L.y, p.L.h); drawRaw(p.mesh, p.tex, 1); if (w) gl.uniform4f(U.uWipe, 0, 0, 0, 1); }
+    gl.colorMask(true, true, true, true); gl.uniform1i(U.uMode, 0);
+    gl.stencilFunc(gl.NOTEQUAL, 1, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP); gl.disable(gl.STENCIL_TEST);
+  } else gl.clear(gl.COLOR_BUFFER_BIT);
   for (const d of draws) {
     if (d.mouth) { setBlend(false); if (keyMouth) makeLayer(keyMouth.draw, FACE, NONE); else mouth.draw(); continue; }
     if (d.keyEye) {   // キーの形の目: 下まつげ・二重の線を重ねてから、まつげ（キーの絵を重みで足した 1 枚）を重ねる
@@ -2354,16 +2458,89 @@ function render(time, dt) {
     }
     const p = d.p, L = p.L;
     if (!showHair && /^(結び髪|後ろ髪|頭\/前髪|頭\/帽子|頭\/ピン留め|頭\/顔\/輪郭\/前髪影)/.test(L.path)) continue;
+    const wipe = OUTFITS.length ? wipeOf(L) : 0;
+    if (OUTFITS.length && !wipe && outfitOff(L)) continue;
+    if (cuts.length) { if (/^(結び髪|後ろ髪|頭\/前髪|頭\/顔\/輪郭\/前髪影)/.test(L.path)) gl.enable(gl.STENCIL_TEST); else gl.disable(gl.STENCIL_TEST); }
     const a = (d.alpha ? d.alpha() : p.alpha() * (L.hidden && !p.diff ? 0 : 1)) * L.opacity;
     if (a <= 0.003) continue;
     setBlend(L.blend === 'multiply');
     setMask(p.lashFree && tune.lash > 0 ? NONE : p.sel1, p.sel2);   // まつげは、顔の輪郭の外へ出てよい（白目と瞳は、顔の中だけ）
     if (d.tint) gl.uniform3fv(U.uTint, d.tint);
     if (L.lens) { lensUniform(L.lens); gl.uniform1i(U.uMode, 3); }
+    if (wipe) gl.uniform4f(U.uWipe, wipe, outfitTr.line, L.y, L.h);
     drawRaw(p.mesh, p.tex, a);
+    if (wipe) gl.uniform4f(U.uWipe, 0, 0, 0, 1);
     if (L.lens) gl.uniform1i(U.uMode, 0);
     if (d.tint) gl.uniform3f(U.uTint, 1, 1, 1);
   }
+  if (cuts.length) gl.disable(gl.STENCIL_TEST);
+  if (outfitTr || sparks.length) sparkStep(dt);
+}
+
+// ---- 着替えのキラキラ ------------------------------------------------------
+// 境目の高さで、絵のある所（不透明な所）に、キラキラを出す。キラキラは、出た所の絵に付いて動く（部品の変形 deform で、毎フレーム位置を出す）
+const SPARK_TEX = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+  const g = x.createRadialGradient(32, 32, 0, 32, 32, 30);
+  g.addColorStop(0, 'rgba(255,255,240,1)'); g.addColorStop(0.18, 'rgba(255,240,190,0.75)'); g.addColorStop(0.5, 'rgba(255,220,150,0.18)'); g.addColorStop(1, 'rgba(255,210,140,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  x.fillStyle = 'rgba(255,255,255,0.95)';
+  for (const r of [0, Math.PI / 2]) { x.save(); x.translate(32, 32); x.rotate(r); x.beginPath(); x.moveTo(-31, 0); x.quadraticCurveTo(0, 2.2, 31, 0); x.quadraticCurveTo(0, -2.2, -31, 0); x.fill(); x.restore(); }
+  return makeTexture(c);
+})();
+const SPARK_MAX = 400, sparkMesh = stripMesh(SPARK_MAX * 4);
+function alphaAt(L, x, y) {
+  if (!L.img) return 0;
+  if (!L._ad) { try { const c = document.createElement('canvas'); c.width = L.img.width; c.height = L.img.height; const g = c.getContext('2d'); g.drawImage(L.img, 0, 0); L._ad = g.getImageData(0, 0, c.width, c.height); } catch (e) { L._ad = { width: 0 }; } }
+  const ad = L._ad, ix = Math.round(((x - L.x) / L.w) * ad.width), iy = Math.round(((y - L.y) / L.h) * ad.height);
+  if (!ad.width || ix < 0 || iy < 0 || ix >= ad.width || iy >= ad.height) return 0;
+  return ad.data[(iy * ad.width + ix) * 4 + 3];
+}
+function sparkStep(dt) {
+  if (!partOf.size) for (const p of parts) partOf.set(p.L, p);
+  // 出す: 境目の高さに、絵のある所を探す（変わるレイヤーを先に。顔のように変わらない所を通るときは、見えているレイヤーで）
+  if (outfitTr && FX && !skipDraw) {
+    const y = outfitTr.line;
+    const span = (L) => L.y <= y && y <= L.y + L.h && partOf.has(L);
+    let cand = outfitTr.layers.filter(span);
+    if (!cand.length) cand = draws.filter((d) => d.p && !d.p.diff && !d.p.L.hidden && !d.p.L.hairCut && !(OUTFITS.length && outfitOff(d.p.L)) && span(d.p.L)).map((d) => d.p.L);
+    outfitTr.acc = outfitTr.hold ? Math.max(0, 70 - sparks.length) : (outfitTr.acc || 0) + FX.rate * Math.min(dt, 0.1);   // 止めて撮るときは、70 個を保つ
+    while (outfitTr.acc >= 1 && cand.length && sparks.length < SPARK_MAX) {
+      outfitTr.acc -= 1;
+      const L = cand[Math.floor(Math.random() * cand.length)];
+      for (let k = 0; k < 10; k++) {
+        const x = L.x + Math.random() * L.w;
+        if (alphaAt(L, x, y) > 100) {
+          const life = 0.45 + Math.random() * 0.5;
+          sparks.push({ p: partOf.get(L), x, y: y + (Math.random() - 0.5) * 60, t: outfitTr.hold ? Math.random() * life * 0.8 : 0, life, size: (Math.random() < 0.25 ? 70 : 30) + Math.random() * 40, rot: Math.random() * Math.PI, vy: -(20 + Math.random() * 90) });
+          break;
+        }
+      }
+    }
+    if (!cand.length) outfitTr.acc = 0;
+  }
+  // 動かして、描く
+  const m = sparkMesh, P = m.pos, UV = m.uv, I = m.idx, o = [0, 0];
+  let n = 0;
+  for (let i = sparks.length - 1; i >= 0; i--) {
+    const s = sparks[i];
+    s.t += dt; s.y += s.vy * dt;
+    if (s.t >= s.life) { sparks.splice(i, 1); continue; }
+    s.p.deform(s.x, s.y, o);
+    const u = s.t / s.life, tw = Math.sin(Math.PI * u) * (0.75 + 0.25 * Math.sin(s.t * 30 + s.rot * 5));
+    const r = s.size * tw, c = Math.cos(s.rot + u * 1.2) * r, sn = Math.sin(s.rot + u * 1.2) * r;
+    const b = n * 8;
+    P[b] = o[0] - c + sn; P[b + 1] = o[1] - sn - c; P[b + 2] = o[0] + c + sn; P[b + 3] = o[1] + sn - c;
+    P[b + 4] = o[0] - c - sn; P[b + 5] = o[1] - sn + c; P[b + 6] = o[0] + c - sn; P[b + 7] = o[1] + sn + c;
+    UV.set([0, 0, 1, 0, 0, 1, 1, 1], b);
+    I.set([n * 4, n * 4 + 1, n * 4 + 2, n * 4 + 1, n * 4 + 3, n * 4 + 2], n * 6);
+    n++;
+  }
+  if (!n || skipDraw) return;
+  uploadAll(m, n * 4, n * 6);
+  gl.uniform1i(U.uMode, 0); setMask(NONE, NONE); gl.blendFunc(gl.ONE, gl.ONE);
+  drawRaw(m, SPARK_TEX, 1);
+  setBlend(false);
 }
 
 // ---- 入力: マウス / デモ / Webカメラ / マイク / 自動まばたき ----------------
@@ -3309,6 +3486,12 @@ addEventListener('keydown', (e) => {
   const el = e.target || {}, tag = el.tagName || '';
   if (tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && el.type !== 'range' && el.type !== 'checkbox')) return;   // 文字を打つ欄では、効かせない
   if (e.key === 'h' || e.key === 'H') { toggleUi(); return; }
+  if (OUTFITS.length && (e.key === 'o' || e.key === 'O')) {   // 衣装を、順に切り替える（いつもの → 衣装 … → いつもの）
+    const ids = [''].concat(OUTFITS.map((o) => o.id));
+    outfitChange(() => { outfitSt.id = ids[(ids.indexOf(outfitSt.id) + 1) % ids.length]; });
+    return;
+  }
+  if (OUTFITS.length && (e.key === 'b' || e.key === 'B') && outfitHasHat(outfitSt.id)) { outfitChange(() => { outfitSt.hat = !outfitSt.hat; }); return; }   // 帽子をかぶる・外す
   if (/^[0-9]$/.test(e.key)) { const b = document.querySelectorAll('#exprs .favs button')[(+e.key + 9) % 10]; if (b) setExpr(b.dataset.name); }   // 1〜9・0 = 上に並んだ表情
 });
 // ---- OBS 用の URL: 今の配置・動かし方と、調整した値（キャラの初期値と違う物だけ）を入れた URL を作る。
@@ -3326,6 +3509,7 @@ $('#obsurl').addEventListener('click', () => {
   const p = new URLSearchParams();
   p.set('model', MODEL_NAME); p.set('ui', '0'); p.set('bg', 'transparent');
   if (!showHair) p.set('hair', '0');
+  if (OUTFITS.length && outfitSt.id) { p.set('outfit', outfitSt.id); if (!outfitSt.hat) p.set('hat', '0'); }   // 着替え（いつもの服なら、入れない）
   if (mode === 'camera' || mode === 'demo') p.set('mode', mode);
   p.set('cx', Math.round(VIEW.cx)); p.set('cy', Math.round(VIEW.cy)); p.set('zoom', r3(1060 / VIEW.half));
   if (Object.keys(set).length) p.set('set', JSON.stringify(set));
