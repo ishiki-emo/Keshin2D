@@ -12,7 +12,7 @@
 > - Glasses (a rigid accessory fitted to two points, lens glare) and manga symbols that follow expressions
 > - Additions to the character-building tools (outfits, splitting accessories and more)
 >
-> **Please send bugs and questions about the additions to this fork ([ishiki-emo/Keshin2D](https://github.com/ishiki-emo/Keshin2D)), not to the original.** The badges, the demo page and the author's contacts below belong to the original. For the latest original version and to support the author, visit [the original repository](https://github.com/rotejin/Keshin2D).
+> **Please send bugs and questions about the additions to this fork ([ishiki-emo/Keshin2D](https://github.com/ishiki-emo/Keshin2D)), not to the original.** The badges and the author's contacts below belong to the original (both this fork's demo page and the original one are linked). For the latest original version and to support the author, visit [the original repository](https://github.com/rotejin/Keshin2D).
 
 <p align="center"><strong>A 2D avatar that runs in your browser, with tools to build your own model from one character picture.</strong></p>
 
@@ -33,7 +33,7 @@ Keshin2D ("keshin", 化身, is the Japanese word for avatar) deforms a character
 
 Two models are bundled. One of them, chiwa, was built end to end from a single character picture with the tools and the workflow in this repository.
 
-**▶ Try it in the browser: <https://rotejin.github.io/Keshin2D/>** (no install; switch between the two models with the selector at the top of the panel)
+**▶ Try it in the browser (this fork): <https://ishiki-emo.github.io/Keshin2D/>** (the original demo: <https://rotejin.github.io/Keshin2D/>; no install; switch between the two models with the selector at the top of the panel)
 
 The control panel and the character-building documents are in Japanese. This page explains what the controls do.
 

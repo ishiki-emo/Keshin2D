@@ -12,7 +12,7 @@
 > - メガネ（2 点で合わせる硬い小物・レンズの光）と、漫符（表情に合わせて出る記号）
 > - キャラを作る道具の追加（衣装・小物の切り出しなど）
 >
-> **このフォークで足した所の不具合や質問は、本家ではなく、こちら（[ishiki-emo/Keshin2D](https://github.com/ishiki-emo/Keshin2D)）へお願いします。** 下のバッジ・デモのページ・作者への連絡先は、本家の物です。本家の最新版と、作者への応援は、[本家](https://github.com/rotejin/Keshin2D)からどうぞ。
+> **このフォークで足した所の不具合や質問は、本家ではなく、こちら（[ishiki-emo/Keshin2D](https://github.com/ishiki-emo/Keshin2D)）へお願いします。** 下のバッジと作者への連絡先は、本家の物です（デモのページは、このフォークの物と本家の物を、両方載せています）。本家の最新版と、作者への応援は、[本家](https://github.com/rotejin/Keshin2D)からどうぞ。
 
 <p align="center"><strong>キャラクターの絵を、ブラウザで動かす 2D アバターです。絵 1 枚から、自分のキャラクターのモデルも作れます。</strong></p>
 <p align="center"><strong>A 2D avatar that runs in your browser, with tools to build your own model from one character picture.</strong></p>
@@ -34,7 +34,7 @@
 
 同梱の「クラゲちゃん」と「チワちゃん」のうち、チワちゃんは、キャラクターの絵 1 枚から、このリポジトリの道具と手順で、最後まで通して作ったモデルです。
 
-**▶ ブラウザで試す: <https://rotejin.github.io/Keshin2D/>**（インストール不要。パネルの上の欄で、2 体を切り替えられます）
+**▶ ブラウザで試す（このフォーク）: <https://ishiki-emo.github.io/Keshin2D/>**（本家のデモ: <https://rotejin.github.io/Keshin2D/>。インストール不要。パネルの上の欄で、2 体を切り替えられます）
 
 ## 必要なもの
 
