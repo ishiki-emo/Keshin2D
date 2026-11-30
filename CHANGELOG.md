@@ -3,6 +3,24 @@
 このプロジェクトの主な変更を記録します。
 All notable changes to this project are recorded here.
 
+## [ishiki-v0.1.0] - 2026-11-30（このフォーク / this fork）
+
+[rotejin/Keshin2D](https://github.com/rotejin/Keshin2D) の 0.1.0 に、このフォークで足した物です。どれも、モデルの設定に書いたときか、パネルで選んだときだけ効きます（同梱の 2 体の見え方は、変わりません）。
+Additions in this fork on top of rotejin/Keshin2D 0.1.0. Each one takes effect only when a model's settings ask for it or when you choose it in the panel.
+
+### ビューア
+
+- メガネ: 硬い小物を、左右の瞳の 2 点に合わせて置く（`frame` の `anchors`）。レンズの白い地・光の筋・一瞬光るのを、顔の向きで変えて描く（レイヤーの `lens`）。
+- 漫符: 決まった表情のときだけ、頭のまわりの記号を出して動かす（レイヤーの `emote`）。
+- 衣装の着替え（`model.json` の `outfits`）: パネルの「衣装」「帽子をかぶる」、O・B キー、帽子の下の髪よけ（`hairCut`）、下から上へのワイプとキラキラ（`outfitFx`）。
+- 白黒の漫画風の加工（`outfits` の `"filter": "manga"`）。
+- 好みに合わせる の「見た目」: ドット絵・コマ落とし・テレビ風（走査線・インターレース・にじみ・画面の端の暗さ・RGB の粒と細かさ）・簡易の光。ボタンで、まとめて切り替え。
+
+### キャラを作る道具
+
+- 帽子など、絵の上の端より上へ出る物を置く。もとのレイヤーに描かれた小物を、別のレイヤーに分ける（`extras` の `split`）。衣装の体の見本を書き出す。
+- `keyshape.py --dark-core`、`cur3x.py`。メガネ・漫符・着替え・漫画風の作り方を `WORKFLOW.md`・`KNOWHOW.md` に書く。
+
 ## [0.1.0] - 2026-11-25
 
 最初の公開版です。 / First public release.
@@ -46,3 +64,4 @@ All notable changes to this project are recorded here.
 - Repository checks (`tools/check_repo.py`) and CI on GitHub Actions.
 
 [0.1.0]: https://github.com/rotejin/Keshin2D/releases/tag/v0.1.0
+[ishiki-v0.1.0]: https://github.com/ishiki-emo/Keshin2D/releases/tag/ishiki-v0.1.0
