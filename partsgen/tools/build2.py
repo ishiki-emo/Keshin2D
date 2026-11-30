@@ -677,11 +677,15 @@ sw, sh = int(round(Ww * S)), int(round(Hh * S))
 
 def place(rgb, a):
     pm = np.dstack([rgb * a[..., None], a * 255]).astype(np.float32)
-    sm = cv2.resize(pm, (sw, sh), interpolation=cv2.INTER_AREA)
+    # 3 倍の絵より縦に長い絵は、長い分が、絵の上の端より上（頭頂より上へ大きく出る帽子など。extras の "top" と、見本のもとの絵の上の余白）。
+    # 3 倍の絵と同じ高さの絵は、前と同じ
+    top_ = max(0, pm.shape[0] - Hh)
+    sm = cv2.resize(pm, (sw, sh + int(round(top_ * S))) if top_ else (sw, sh), interpolation=cv2.INTER_AREA)
     c = np.zeros((OH + PADY, OW, 4), np.float32)
-    yo = oy + PADY
+    yo = oy + PADY - int(round(top_ * S))
+    sh_ = sm.shape[0]
     x0, y0 = max(0, ox), max(0, yo)
-    x1, y1 = min(OW, ox + sw), min(OH + PADY, yo + sh)
+    x1, y1 = min(OW, ox + sw), min(OH + PADY, yo + sh_)
     c[y0:y1, x0:x1] = sm[y0 - yo:y1 - yo, x0 - ox:x1 - ox]
     al = c[..., 3] / 255
     return np.where(al[..., None] > 1e-4, c[..., :3] / np.maximum(al[..., None], 1e-4), 0), al
@@ -1135,12 +1139,77 @@ if os.environ.get("EXTRAS_DIR"):
             EXTRA_NAMES.add(e_["name"])
         spec[i_:i_ + 1] = new_
         print("extras: %s -> %s" % (rep_, " ".join(n_ for n_, *_ in new_)))
+    # "split": {"from": レイヤー名, "box": [x0, y0, x1, y1], "hue": [下, 上], "s_min": 0.45, "dark": 0.45} か、"hue" などの代わりに "bg": {...}（下）（書かなければ、しない = 前と同じ）。
+    #   描かせずに、もとのレイヤー（体の絵など）に描かれている小物（ネックレスの飾りなど）を、別のレイヤーにして、すぐ上へ入れる（揺らすため）。
+    #   box は 3 倍の絵の画素。その中の、色相が hue（度）に入り、彩度が s_min 以上の所と、明るさが dark より暗い所（輪郭線）を、小物とする。
+    #   もとのレイヤーの、小物のあった所は、まわりの色で埋める（揺れて、ずれたとき、下に動かない写しが見えないように）
+    def split_pass_(late_):
+        # late_: "after" で足したレイヤー（帽子など）から分ける物（split の "late": true）は、"after" のあとで分ける
+        for e_ in EXTRAS.get("layers", []):
+            sp_ = e_.get("split")
+            if not sp_ or bool(sp_.get("late")) != late_:
+                continue
+            names_ = [n_ for n_, *_ in spec]
+            if sp_["from"] not in names_ or spec[names_.index(sp_["from"])][2] is None:
+                print("extras: %s は分けません（レイヤーがありません）" % e_["name"])
+                continue
+            j_ = names_.index(sp_["from"])
+            sr_, sa_ = spec[j_][2]
+            x0_, y0_, x1_, y1_ = [int(v_) for v_ in sp_["box"]]
+            Hs_, Ss_, Vs_ = hsv_of(np.clip(sr_, 0, 255).astype(np.uint8))
+            lo_, hi_ = sp_.get("hue", [25, 70])
+            if sp_.get("white"):
+                # "white": {"grow": 7}（書かなければ、しない）: box の中の、いちばん大きい白い所のかたまり（帽子のぽんぽんなど）を、
+                # grow 画素（3 倍の絵）だけ広げて（まわりの輪郭線を入れる）、小物とする
+                wm_ = ((Vs_ > 0.72) & (Ss_ < 0.3) & (sa_ > 0.5)).astype(np.uint8)
+                wm_[:y0_] = 0; wm_[y1_:] = 0; wm_[:, :x0_] = 0; wm_[:, x1_:] = 0
+                nw_, lw_, sw_, _ = cv2.connectedComponentsWithStats(wm_)
+                m_ = np.zeros(sa_.shape, bool)
+                if nw_ > 1:
+                    m_ = lw_ == 1 + int(np.argmax(sw_[1:, cv2.CC_STAT_AREA]))
+                    gw_ = int(sp_["white"].get("grow", 7)) if isinstance(sp_["white"], dict) else 7
+                    m_ = (cv2.dilate(m_.astype(np.uint8), ell(2 * gw_ + 1)) > 0) & (sa_ > 0.05)
+            elif sp_.get("bg"):
+                # "bg": {"hue": [下, 上], "s": [下, 上], "v_min": 0.7}: box の中で、この色（小物の後ろの肌など）でない所を、全部、小物とする。
+                # 色相で小物を拾うと、淡い金色・白い光の所が取り残され、揺れたとき、下に薄い写しが見えた（emo のネックレスの鍵）
+                bg_ = sp_["bg"]
+                bgm_ = (Hs_ >= bg_["hue"][0]) & (Hs_ <= bg_["hue"][1]) & (Ss_ >= bg_["s"][0]) & (Ss_ <= bg_["s"][1]) & (Vs_ >= bg_.get("v_min", 0.7))
+                m_ = ~bgm_ & (sa_ > 0.5)
+                m_ = cv2.morphologyEx((m_ & np.pad(np.ones((y1_ - y0_, x1_ - x0_), bool), ((y0_, m_.shape[0] - y1_), (x0_, m_.shape[1] - x1_)))).astype(np.uint8), cv2.MORPH_OPEN, ell(3)) > 0
+            else:
+                m_ = (((Hs_ >= lo_) & (Hs_ <= hi_) & (Ss_ >= sp_.get("s_min", 0.45))) | (Vs_ < sp_.get("dark", 0.45))) & (sa_ > 0.5)
+            box_ = np.zeros(m_.shape, bool)
+            box_[y0_:y1_, x0_:x1_] = True
+            m_ = cv2.morphologyEx((m_ & box_).astype(np.uint8), cv2.MORPH_CLOSE, ell(3)) > 0
+            m_ &= box_
+            na_ = sa_ * np.clip(soft(m_, 0.7), 0, 1) * box_
+            if sp_.get("cut"):
+                # "cut": true（書かなければ、しない）: もとのレイヤーから、小物の所を抜く（まわりの色で埋めない）。小物が、もとの絵の外へはみ出している物
+                # （帽子の先のぽんぽん）は、埋めると、まわりの透明な所の色で、にじんだ写しができるため
+                fr_, fa_ = sr_, sa_ * (1 - np.clip(soft(m_, 0.7), 0, 1) * box_)
+            else:
+                hole_ = (cv2.dilate(m_.astype(np.uint8), ell(11)) > 0) & box_
+                fr_ = cv2.inpaint(np.clip(sr_, 0, 255).astype(np.uint8), hole_.astype(np.uint8) * 255, 7, cv2.INPAINT_TELEA).astype(np.float32)
+                fa_ = sa_
+            ex0_ = spec[j_][4] if len(spec[j_]) > 4 else {}
+            exs_ = {k_: ex0_[k_] for k_ in ("outfit", "hat") if ex0_.get(k_)}       # 衣装のレイヤーから分けた物は、同じ衣装のレイヤーにする
+            spec.insert(j_ + 1, (e_["name"], e_.get("path", spec[j_][1]), (sr_.copy(), na_), False) + ((exs_,) if exs_ else ()))
+            spec[j_] = spec[j_][:2] + ((fr_, fa_),) + spec[j_][3:]
+            EXTRA_NAMES.add(e_["name"])
+            print("extras: %s から %s を分けました（%d 画素）" % (sp_["from"], e_["name"], int(m_.sum())))
+    split_pass_(False)
     # "after": 置き換えずに、指定したレイヤーのすぐ上へ足す（アホ毛など、もとのレイヤーに入れずに別に描かせた物）
     #   {"name": レイヤー名, "job": 番号, "after": その上に重ねるレイヤー名, "path": パス（省略で、そのレイヤーと同じ）,
     #    "cut_from": [レイヤー名...]（その絵の形を、挙げたレイヤーから抜く。髪の下地に残ったアホ毛の写しなど。揺らすと、下に動かない写しが見えるため）}
     for e_ in EXTRAS.get("layers", []):
         if not e_.get("after"):
             continue
+        # "dump": true（"after" でも使える）: その上に重ねるレイヤー（"after" のレイヤー）を、見本のもと _orig_<番号>_3x.png に書き出す。
+        # 衣装の体を描かせるとき（いつもの体の上に重ねて、切り替える）の見本にする
+        nm0_ = [n_ for n_, *_ in spec]
+        if e_.get("dump") and e_["after"] in nm0_ and spec[nm0_.index(e_["after"])][2] is not None:
+            cv2.imwrite(os.path.join(os.environ["EXTRAS_DIR"], "_orig_%s_3x.png" % e_["job"]), rgba(*spec[nm0_.index(e_["after"])][2]))
+            print("extras: %s を _orig_%s_3x.png に書き出しました（見本のもと）" % (e_["after"], e_["job"]))
         f_ = os.path.join(os.environ["EXTRAS_DIR"], (EXTRAS.get("jobs", {}).get(e_["job"]) or {}).get("out", "_no_job_%s" % e_["job"]) + "_placed.png")
         names_ = [n_ for n_, *_ in spec]
         if e_["after"] not in names_ or not os.path.isfile(f_):
@@ -1149,6 +1218,8 @@ if os.environ.get("EXTRAS_DIR"):
         i_ = names_.index(e_["after"])
         r_, a_ = load(f_)
         a_[a_ < 0.03] = 0
+        if e_.get("outfit") and e_["after"] == "シャツ":
+            r_, a_ = cut_neck_slivers(r_, a_, e_["name"])  # 衣装の体（シャツの上に重ねる、描き直させた体）も、首の線の切れ端を落とす
         for c_ in e_.get("cut_from", []):
             if c_ in names_ and spec[names_.index(c_)][2] is not None:
                 j_ = names_.index(c_)
@@ -1177,9 +1248,74 @@ if os.environ.get("EXTRAS_DIR"):
                 print("extras: %s の下に %s（%d 画素。手前から抜いた所 %d 画素）" % (e_["after"], e_["name"] + "奥", int((a_ * mb_ > 0.5).sum()), int((a_ * mc_ > 0.5).sum())))
                 a_ = a_ * ~mc_
                 i_ += 1
-        spec.insert(i_ + 1, (e_["name"], e_.get("path", spec[i_][1]), (r_, a_), False))
+        # "lens": {...}（メガネ。書かなければ、しない = 前と同じ）: フレームに囲まれた透明な所（レンズ）を、白い 1 枚「<名前>レンズ」にして、
+        # フレームのすぐ下へ入れる。エンジンが、その形の中に、白い地・斜めの光の筋・一瞬白く光るのを、顔の向きで変えて描く（model.json の lens）。
+        # レンズの中に描かれた白い光の線（描かせた絵の、動かない光）は、フレームの絵から抜く（エンジンの光と二重になるため）
+        lens_ = None
+        if e_.get("lens"):
+            Hl_, Sl_, Vl_ = hsv_of(np.clip(r_, 0, 255).astype(np.uint8))
+            frame_ = (a_ > 0.5) & ~((Vl_ > 0.8) & (Sl_ < 0.25))
+            hole_ = fill_holes(frame_) & ~frame_
+            hole_ = cv2.morphologyEx(hole_.astype(np.uint8), cv2.MORPH_OPEN, ell(5)) > 0
+            a_ = a_ * ~(hole_ & ~frame_)
+            lm_ = np.clip(soft(cv2.dilate(hole_.astype(np.uint8), ell(5)) > 0, 1.0), 0, 1).astype(np.float32)
+            lens_ = (np.full(r_.shape, 255, np.float32), lm_)
+            print("extras: %s のレンズ %d 画素" % (e_["name"], int(hole_.sum())))
+        # "emote": {...}（漫符。書かなければ、しない = 前と同じ）: 決まった表情のときだけ出して動かす（model.json のレイヤーの emote。エンジンの emotePart）
+        # "outfit": 衣装の名前（書かなければ、いつも出る = 前と同じ）。その衣装を選んだときだけ出るレイヤーにする（model.json のレイヤーの outfit）。
+        # "hat": true は、衣装の帽子（画面の「帽子」で、帽子だけを外せる）
+        ex_ = {k_: e_[k_] for k_ in ("emote", "outfit", "hat") if e_.get(k_)}
+        spec.insert(i_ + 1, (e_["name"], e_.get("path", spec[i_][1]), (r_, a_), False) + ((ex_,) if ex_ else ()))
         EXTRA_NAMES.add(e_["name"])
         print("extras: %s の上に %s" % (e_["after"], e_["name"]))
+        # "hair_cut": {"inset": 30}（帽子。書かなければ、しない = 前と同じ）: 帽子の白いふち（いちばん大きい、白い所のかたまり）より上の範囲を、
+        # 見えないレイヤー「<名前>_髪よけ」にする。エンジンは、帽子を描くとき、この範囲の髪を描かない（頭の上の髪が、帽子のてっぺんの外へ、はみ出さないように）。
+        # 範囲は、ふちのある列ごとに、絵の上の端から、ふちの下の端の inset 画素（3 倍の絵）上まで（ふちの下の端の少し内側で切るので、切り口はふちに隠れる）
+        if e_.get("hair_cut"):
+            Hc_, Sc_, Vc_ = hsv_of(np.clip(r_, 0, 255).astype(np.uint8))
+            wm_ = ((Vc_ > 0.72) & (Sc_ < 0.3) & (a_ > 0.5)).astype(np.uint8)
+            nc_, lc_, stc_, _ = cv2.connectedComponentsWithStats(wm_)
+            if nc_ > 1:
+                big_ = 1 + int(np.argmax(stc_[1:, cv2.CC_STAT_AREA]))
+                brim_ = lc_ == big_
+                inset_ = int(e_["hair_cut"].get("inset", 30)) if isinstance(e_["hair_cut"], dict) else 30
+                ext0_ = e_["hair_cut"].get("extend", 0) if isinstance(e_["hair_cut"], dict) else 0
+                extLR_ = [int(v_) for v_ in ext0_] if isinstance(ext0_, list) else [int(ext0_)] * 2    # [左, 右]（画面の左右）か、両方に同じ値
+                # "below": 画素（[左, 右] か、両方に同じ値。書かなければ 240）。端の外で、ふちの下の端より、どこまで下の髪まで描かないか
+                bl0_ = e_["hair_cut"].get("below", 240) if isinstance(e_["hair_cut"], dict) else 240
+                belowLR_ = [int(v_) for v_ in bl0_] if isinstance(bl0_, list) else [int(bl0_)] * 2
+                cm_ = np.zeros(a_.shape, np.float32)
+                xs_ = np.where(brim_.any(0))[0]
+                bot_ = {int(x_): int(np.where(brim_[:, x_])[0].max()) - inset_ for x_ in xs_}
+                for x_, yb_ in bot_.items():
+                    if yb_ > 0:
+                        cm_[:yb_, x_] = 1
+                # "extend": 画素（[左, 右] か、両方に同じ値。書かなければ 0）。ふちの左右の端の外の髪も、ふちの外側の線（毛皮の丸みの上の線）を、端の近く 40 画素の傾きのまま
+                # 外へ延ばした線より上は、描かない。端の外で、髪が、縦にまっすぐ切れて、とがって残ったため。ふちの下の線を延ばすと、
+                # 切り口が横にまっすぐになって目立った（emo）。外側の線を延ばすと、切り口が、毛皮の丸みの続きになる
+                if max(extLR_) > 0 and len(xs_) > 80:
+                    top_ = {int(x_): int(np.where(brim_[:, x_])[0].min()) for x_ in xs_}
+                    for side_ in (-1, 1):
+                        ext_ = extLR_[0 if side_ < 0 else 1]
+                        xe_ = int(xs_.min()) if side_ < 0 else int(xs_.max())
+                        xi_ = xe_ - side_ * 40
+                        sl_ = (top_[xe_] - top_.get(xi_, top_[xe_])) / 40.0           # 外へ 1 画素あたり、外側の線が下がる量
+                        sl_ = float(np.clip(sl_, 1.0, 4.0))
+                        for k_ in range(1, ext_ + 1):
+                            x_ = xe_ + side_ * k_
+                            if 0 <= x_ < cm_.shape[1]:
+                                yb_ = min(int(top_[xe_] + sl_ * k_), bot_[xe_] + inset_ + belowLR_[0 if side_ < 0 else 1])   # 下の端の below 画素 下まで（それより下の横の髪は残す）
+                                if yb_ > 0:
+                                    cm_[:min(yb_, cm_.shape[0]), x_] = 1
+                cm_ = cv2.GaussianBlur(cm_, (0, 0), 1.0)
+                exc_ = dict(ex_, hairCut=True)
+                spec.insert(i_ + 2, (e_["name"] + "_髪よけ", e_.get("path", spec[i_][1]), (np.full(r_.shape, 255, np.float32), cm_), False, exc_))
+                EXTRA_NAMES.add(e_["name"] + "_髪よけ")
+                print("extras: %s の髪よけ（ふちの白い所 %d 画素）" % (e_["name"], int(brim_.sum())))
+        if lens_ is not None:
+            spec.insert(i_ + 1, (e_["name"] + "レンズ", e_.get("path", spec[i_][1]), lens_, False, {"lens": e_["lens"]}))
+            EXTRA_NAMES.add(e_["name"] + "レンズ")
+    split_pass_(True)
 
 # char.json の neck_fit: {"y": 行, "x": [左, 右]}（3 倍の絵の画素。書かなければ、しない = 前と同じ）
 #   首の絵を、横にだけ伸び縮みさせて、その行での左右の端（輪郭線の外側）を、基準画像（01_base_nohair）の首の端に合わせる。
@@ -1492,8 +1628,18 @@ for i, (name, path, src, hidden, *ex) in enumerate(spec):
     cv2.imwrite(os.path.join(out, "parts", fn), rgba(rgb[y0:y1, x0:x1], a[y0:y1, x0:x1]))
     layers.append(dict(id=i, name=name, path=path, src=fn, x=int(x0), y=int(y0) - PADY, w=int(x1 - x0), h=int(y1 - y0),
                        opacity=OP, blend=BL, clip=False, hidden=hidden))
+    if opt.get("lens"):
+        layers[-1]["lens"] = opt["lens"]      # メガネのレンズ（extras.layers の lens）。重ねた絵（_composite）には入れない
+    if opt.get("emote"):
+        layers[-1]["emote"] = opt["emote"]    # 漫符（extras.layers の emote）。表情のときだけ出るので、重ねた絵には入れない
+    if opt.get("outfit"):
+        layers[-1]["outfit"] = opt["outfit"]  # 衣装（extras.layers の outfit）。その衣装のときだけ出るので、重ねた絵には入れない（重ねた絵は、いつもの服）
+        if opt.get("hat"):
+            layers[-1]["outfitHat"] = True
+        if opt.get("hairCut"):
+            layers[-1]["hairCut"] = True      # 帽子の髪よけ（extras.layers の hair_cut）。描かない。この範囲の髪を描かない
     alpha_of[name] = (a[y0:y1, x0:x1], int(x0), int(y0) - PADY)
-    if not hidden and BL == "normal":
+    if not hidden and BL == "normal" and not opt.get("lens") and not opt.get("emote") and not opt.get("outfit"):
         aa = a * OP
         if name.startswith("瞳ベース"):
             aa = a * place(*L["20_eye_white_" + ("L" if name.endswith("R") else "R")])[1]
@@ -1657,6 +1803,12 @@ for n_, sp_ in (EXTRAS.get("pins") or {}).items():
     fo_ = sp_.get("follow", "auto")
     MODEL.setdefault("rigidPins", {})[n_] = {"anchor": a_, "follow": cover_clump_(*a_) if fo_ == "auto" else fo_}
     print("extras.pins: %s 付いている点 %s 房 %s" % (n_, a_, MODEL["rigidPins"][n_]["follow"]))
+if CHAR.get("outfits"):
+    # 着替え（書かなければ、しない = 前と同じ）: [{"id": 衣装の名前, "label": 画面での名前, "hide": [その衣装のとき隠す、いつものレイヤー名]}]。
+    # その衣装のレイヤーは、extras.layers に "outfit": 衣装の名前 を書いて足す。画面の「衣装」で選び、「帽子」で帽子だけを外せる
+    MODEL["outfits"] = CHAR["outfits"]
+    if "outfitFx" in CHAR:
+        MODEL["outfitFx"] = CHAR["outfitFx"]       # 着替えの演出（false で、すぐ切り替える。{"dur": 秒, "rate": キラキラの数}。書かなければ、ワイプとキラキラ）
 if CHAR.get("talkDemo"):
     MODEL["talkDemo"] = CHAR["talkDemo"]            # 「口パクデモ」のせりふ（ひらがな）
 if CHAR.get("mouthShapes"):
