@@ -1471,8 +1471,48 @@ function eyeFollowPart(sel) {
     out[0] = lerp(oa[0], ob[0], w); out[1] = lerp(oa[1], ob[1], w);
   } };
 }
+// 漫符（model.json のレイヤーの emote。書かなければ無し = 前と同じ）: 決まった表情のときだけ出し、動きを付ける。頭と一緒に動く（frame。既定は顔の面）。
+//   { expr: [表情の名前…], anim: ['pop' ぽんと出る | 'pulse' どくんと脈打つ | 'drip' 下へすべって消える | 'float' 浮かんで消える | 'twinkle' またたく |
+//     'sway' 左右に傾いて揺れる | 'bob' 上下にはずむ …], period: 1 回の秒数, amp: 動く量（モデルの画素）, rot: 揺れの角度（°）, pivot: [x, y]（絵の箱の中の割合）, frame: {…} }
+function emotePart(L) {
+  const sp = L.emote, pv = sp.pivot || [0.5, 0.5], px = L.x + pv[0] * L.w, py = L.y + pv[1] * L.h;
+  const fr = makeFrame(sp.frame || { surf: 'skin' }, px, py), an = sp.anim || ['pop'], P = sp.period || 1.2, amp = sp.amp ?? 30, rot = (sp.rot ?? 8) * DEG, ang = (sp.angle ?? 0) * DEG;
+  const st = { w: 0, on: false, t0: 0, stamp: -1, s: 1, r: 0, dx: 0, dy: 0, a: 1 };
+  const calc = () => {
+    if (st.stamp === frameT) return;
+    st.stamp = frameT;
+    const t = Math.max(0, (frameT - st.t0) / 1000), ph = (t % P) / P;
+    let s = 1, r = ang, dx = 0, dy = 0, a = 1;
+    for (const k of an) {
+      if (k === 'pop') s *= t < 0.6 ? clamp(1 - Math.exp(-t * 9) * Math.cos(t * 16), 0, 1.4) : 1;
+      else if (k === 'pulse') s *= 1 + 0.16 * (ph < 0.14 ? Math.sin(ph / 0.14 * Math.PI) : 0) + 0.09 * (ph > 0.22 && ph < 0.34 ? Math.sin((ph - 0.22) / 0.12 * Math.PI) : 0);
+      else if (k === 'drip') { dy += amp * ph * ph; a *= ph < 0.12 ? ph / 0.12 : ph > 0.75 ? (1 - ph) / 0.25 : 1; }
+      else if (k === 'float') { dy -= amp * ph; dx += amp * 0.18 * Math.sin(TAU * ph * 1.5); a *= Math.sin(Math.PI * ph); s *= 0.8 + 0.3 * ph; }
+      else if (k === 'twinkle') { const v = 0.5 + 0.5 * Math.sin(TAU * ph); s *= 0.82 + 0.28 * v; a *= 0.55 + 0.45 * v; }
+      else if (k === 'sway') r += rot * Math.sin(TAU * t / P);
+      else if (k === 'bob') dy -= amp * 0.3 * Math.abs(Math.sin(Math.PI * t / P));
+    }
+    Object.assign(st, { s, r, dx, dy, a });
+  };
+  return {
+    cell: 30, emote: st,
+    step: (dt) => {
+      const on = (sp.expr || []).includes(exprName);
+      if (on && !st.on) st.t0 = frameT;
+      st.on = on;
+      st.w += ((on ? 1 : 0) - st.w) * (1 - Math.exp(-dt * (on ? 14 : 9)));
+    },
+    alpha: () => { calc(); return st.w * st.a; },
+    deform: (x, y, out) => {
+      calc();
+      const lx = (x - px) * st.s, ly = (y - py) * st.s, c = Math.cos(st.r), s = Math.sin(st.r);
+      fr.apply(px + st.dx + lx * c - ly * s, py + st.dy + lx * s + ly * c, out);
+    },
+  };
+}
 function classify(L) {
   const n = L.name, path = L.path;
+  if (L.emote) return emotePart(L);
   if (PHYS_BY_LAYER[n]) return physPart(L, PHYS_BY_LAYER[n]);
   // model.json の eyeAttach（レイヤーの名前の一覧。書かなければ、無し = 前と同じ）: 肌の絵から分けた、目のすぐ下の印（ほほの斜線・点）。
   // 肌の絵に入れたままだと、下を向くと、目が印の上へ滑って隠れ、上を向くと、印が口の横まで取り残される。顔の輪郭の内側だけに描く
@@ -3320,6 +3360,7 @@ if (fixed) {   // 固定表示のときは、表情を最初から掛けきっ�
   for (const k of EX_KEYS) ex[k] = e[k] || 0;
   ex.eyeMul = e.eyeMul ?? 1; ex.mouthWidth = e.mouthWidth ?? 1; ex.eyeMulR = e.eyeMulR ?? 1; ex.eyeMulL = e.eyeMulL ?? 1;
   for (const d of e.diffs || []) diffW[d] = 1;
+  for (const p of parts) if (p.emote && (p.L.emote.expr || []).includes(exprName)) { p.emote.w = 1; p.emote.on = true; }
 }
 
 // ---- メインループ ----------------------------------------------------------
@@ -3352,6 +3393,7 @@ function step(time, dt) {
   const on = new Set(((hideSwap && tEx < 0.075 ? EXPR[exprPrev] : e).diffs) || []);
   const kd = hideSwap ? 1 - Math.exp(-dt * 40) : kx;
   for (const p of parts) if (p.diff) diffW[p.diff] = (diffW[p.diff] || 0) + ((on.has(p.diff) ? 1 : 0) - (diffW[p.diff] || 0)) * kd;
+  for (const p of parts) if (p.emote) p.step(dt);   // 漫符（model.json のレイヤーの emote）
   resize();
   render(time, dt);
 }
