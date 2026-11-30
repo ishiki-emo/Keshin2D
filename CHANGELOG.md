@@ -3,6 +3,11 @@
 このプロジェクトの主な変更を記録します。
 All notable changes to this project are recorded here.
 
+## [ishiki-v0.1.2] - 2026-11-30（このフォーク / this fork）
+
+- README の「ブラウザで試す」を、このフォークのデモ（https://ishiki-emo.github.io/Keshin2D/）にした。本家のデモへのリンクも並べて残す。
+  The README's "try it in the browser" link now opens this fork's demo; the original demo is still linked next to it.
+
 ## [ishiki-v0.1.1] - 2026-11-30（このフォーク / this fork）
 
 - サポート・セキュリティ・参加の案内と、Issue を書く画面の連絡先を、このフォーク向けにした（本家の作者の連絡先は、「本家の作者」として残す）。
@@ -71,3 +76,4 @@ Additions in this fork on top of rotejin/Keshin2D 0.1.0. Each one takes effect o
 [0.1.0]: https://github.com/rotejin/Keshin2D/releases/tag/v0.1.0
 [ishiki-v0.1.0]: https://github.com/ishiki-emo/Keshin2D/releases/tag/ishiki-v0.1.0
 [ishiki-v0.1.1]: https://github.com/ishiki-emo/Keshin2D/releases/tag/ishiki-v0.1.1
+[ishiki-v0.1.2]: https://github.com/ishiki-emo/Keshin2D/releases/tag/ishiki-v0.1.2
