@@ -3,6 +3,11 @@
 このプロジェクトの主な変更を記録します。
 All notable changes to this project are recorded here.
 
+## [ishiki-v0.1.4] - 2026-11-30（このフォーク / this fork）
+
+- ドット絵の色を、キャラの絵から pixel-art-lab の手順で作る道具（partsgen/tools/palette.py）を足した。作った色はモデルの初期値にでき、色が少なくても肌や瞳の色が残りやすい（作った色が無いモデルは変わらない）。
+  A tool that makes pixel-art colours from the character's picture with pixel-art-lab's method; models can carry them, which keeps skin and eye colours even with few colours (models without them are unchanged).
+
 ## [ishiki-v0.1.3] - 2026-11-30（このフォーク / this fork）
 
 - どのモデルにも掛けられる漫符のセットを、好みに合わせる → 見た目 に足した（初めは出さない。モデルが自分の漫符を持っているときは使わない）。
@@ -83,3 +88,4 @@ Additions in this fork on top of rotejin/Keshin2D 0.1.0. Each one takes effect o
 [ishiki-v0.1.1]: https://github.com/ishiki-emo/Keshin2D/releases/tag/ishiki-v0.1.1
 [ishiki-v0.1.2]: https://github.com/ishiki-emo/Keshin2D/releases/tag/ishiki-v0.1.2
 [ishiki-v0.1.3]: https://github.com/ishiki-emo/Keshin2D/releases/tag/ishiki-v0.1.3
+[ishiki-v0.1.4]: https://github.com/ishiki-emo/Keshin2D/releases/tag/ishiki-v0.1.4
