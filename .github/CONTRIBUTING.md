@@ -2,11 +2,13 @@
 
 > English follows the Japanese.
 
+このリポジトリは、[rotejin/Keshin2D](https://github.com/rotejin/Keshin2D) のフォーク（改造版）です。下の決まりは、本家の決まりを引き継いでいます。このフォークへの Issue・Pull Request は、このリポジトリへ送ってください。本家へ送るときは、本家の [CONTRIBUTING.md](https://github.com/rotejin/Keshin2D/blob/main/.github/CONTRIBUTING.md) に従ってください。
+
 不具合の報告や改善の提案を歓迎します。個人で作っているプロジェクトのため、返事や取り込みは できる範囲で行います。
 
 ## Issue
 
-- 不具合・キャラクター作りの相談・要望は、[Issue のテンプレート](https://github.com/rotejin/Keshin2D/issues/new/choose) から書いてください（書いてほしいことは [SUPPORT.md](SUPPORT.md)）。
+- 不具合・キャラクター作りの相談・要望は、[Issue のテンプレート](https://github.com/ishiki-emo/Keshin2D/issues/new/choose) から書いてください（書いてほしいことは [SUPPORT.md](SUPPORT.md)）。
 - 脆弱性は公開の Issue に書かず、[SECURITY.md](SECURITY.md) の方法で報告してください。
 
 ## Pull Request
@@ -37,11 +39,13 @@
 
 ## English
 
+This repository is a fork of [rotejin/Keshin2D](https://github.com/rotejin/Keshin2D); the rules below are inherited from the original. Send issues and pull requests for this fork to this repository. To contribute to the original, follow its [CONTRIBUTING.md](https://github.com/rotejin/Keshin2D/blob/main/.github/CONTRIBUTING.md).
+
 Bug reports and suggestions are welcome. This is a personal project, so replies and merges are best-effort.
 
 ### Issues
 
-- Use the [issue templates](https://github.com/rotejin/Keshin2D/issues/new/choose) for bugs, character-creation questions and feature requests ([SUPPORT.md](SUPPORT.md) lists what to include).
+- Use the [issue templates](https://github.com/ishiki-emo/Keshin2D/issues/new/choose) for bugs, character-creation questions and feature requests ([SUPPORT.md](SUPPORT.md) lists what to include).
 - Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not in public issues.
 
 ### Pull requests
