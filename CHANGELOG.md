@@ -3,6 +3,11 @@
 このプロジェクトの主な変更を記録します。
 All notable changes to this project are recorded here.
 
+## [ishiki-v0.1.3] - 2026-11-30（このフォーク / this fork）
+
+- どのモデルにも掛けられる漫符のセットを、好みに合わせる → 見た目 に足した（初めは出さない。モデルが自分の漫符を持っているときは使わない）。
+  A shared set of manga symbols for any model, under the look settings (off at first; not used when the model has its own).
+
 ## [ishiki-v0.1.2] - 2026-11-30（このフォーク / this fork）
 
 - README の「ブラウザで試す」を、このフォークのデモ（https://ishiki-emo.github.io/Keshin2D/）にした。本家のデモへのリンクも並べて残す。
@@ -77,3 +82,4 @@ Additions in this fork on top of rotejin/Keshin2D 0.1.0. Each one takes effect o
 [ishiki-v0.1.0]: https://github.com/ishiki-emo/Keshin2D/releases/tag/ishiki-v0.1.0
 [ishiki-v0.1.1]: https://github.com/ishiki-emo/Keshin2D/releases/tag/ishiki-v0.1.1
 [ishiki-v0.1.2]: https://github.com/ishiki-emo/Keshin2D/releases/tag/ishiki-v0.1.2
+[ishiki-v0.1.3]: https://github.com/ishiki-emo/Keshin2D/releases/tag/ishiki-v0.1.3
