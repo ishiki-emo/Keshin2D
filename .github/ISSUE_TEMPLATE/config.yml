@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 作者への連絡（X） / Contact the author (X)
+  - name: 本家の作者への連絡（X） / Contact the original author (X)
     url: https://x.com/rotejin
-    about: Issue に合わない連絡はこちらへ / For anything that is not an issue.
+    about: 本家の Keshin2D そのものについての連絡はこちら。このフォークで足した機能の質問・不具合は、ここの Issue へ / About the original Keshin2D. For this fork's additions, open an issue here.
